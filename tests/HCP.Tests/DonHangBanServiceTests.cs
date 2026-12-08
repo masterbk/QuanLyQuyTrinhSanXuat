@@ -1,3 +1,4 @@
+using HCP.Domain;
 using HCP.Domain.Constants;
 using HCP.Domain.Entities.Business;
 using HCP.Domain.Enums;
@@ -21,9 +22,15 @@ public sealed class FakeHanoiCheckOrderCommandClient : IHanoiCheckOrderCommandCl
     /// <summary>Thông tin lần giao của lần gọi DA_GIAO gần nhất - để test A5 kiểm chứng chi_tiet + ảnh giao hàng.</summary>
     public GiaoHangInput? GiaoHangCuoi;
 
+    /// <summary>Nội dung lần gọi "process" gần nhất - để kiểm người giao / nguồn hàng đã gửi những gì.</summary>
+    public ProcessOrderRequest? XuLyDonCuoi;
+
     public Task<OrderCommandResult> XuLyDonAsync(string tenantId, string maDon, ProcessOrderRequest noiDung,
-                                                 CancellationToken ct = default) =>
-        Task.FromResult(XuLyDon?.Invoke(maDon, noiDung) ?? OrderCommandResult.ChuaCauHinhKq("stub"));
+                                                 CancellationToken ct = default)
+    {
+        XuLyDonCuoi = noiDung;
+        return Task.FromResult(XuLyDon?.Invoke(maDon, noiDung) ?? OrderCommandResult.ChuaCauHinhKq("stub"));
+    }
 
     public Task<OrderCommandResult> DoiTrangThaiAsync(string tenantId, string maDon, string trangThai, string? ghiChu,
                                                       CancellationToken ct = default, GiaoHangInput? giaoHang = null)
@@ -73,7 +80,10 @@ public class DonHangBanServiceTests
     internal static readonly IReadOnlyList<AnhDauVao> AnhGiaoMau =
         new[] { new AnhDauVao("giao.jpg", "/uploads/coso-a/2026/09/giao.jpg") };
 
-    /// <summary>BANH_MI tồn 2 lô: LOTP_A 5 (HSD 20/09, hết hạn trước), LOTP_B 10 (HSD 30/09).</summary>
+    /// <summary>
+    /// BANH_MI tồn 2 lô: LOTP_A 5 (hết hạn trước), LOTP_B 10. Hạn dùng tính TƯƠNG ĐỐI theo hôm nay vì
+    /// xuất kho nay chặn lô đã hết hạn - để ngày cố định thì test tự hỏng khi ngày đó trôi qua.
+    /// </summary>
     private void Seed()
     {
         using var db = MoDb();
@@ -83,7 +93,8 @@ public class DonHangBanServiceTests
         db.Warehouses.Add(new Warehouse { MaKho = "KHO01", TenKho = "Kho", DiaChi = "HN" });
         db.KhachHangs.Add(new KhachHang { MaKhachHang = "KH01", TenKhachHang = "Cửa hàng A", DiaChi = "12 Láng Hạ" });
         db.Staff.Add(new Staff { MaNhanSu = "NS01", HoTen = "Người giao" });
-        foreach (var (lo, sl, hsd) in new[] { ("LOTP_B", 10m, new DateOnly(2026, 9, 30)), ("LOTP_A", 5m, new DateOnly(2026, 9, 20)) })
+        foreach (var (lo, sl, hsd) in new[]
+                 { ("LOTP_B", 10m, GioVietNam.HomNay.AddDays(20)), ("LOTP_A", 5m, GioVietNam.HomNay.AddDays(10)) })
         {
             db.KhoGiaoDichs.Add(new KhoGiaoDich
             {
@@ -118,6 +129,75 @@ public class DonHangBanServiceTests
     {
         using var db = MoDb();
         return await f(Svc(db));
+    }
+
+    // ===== Chặn xuất bán hàng quá hạn =====
+
+    /// <summary>Thêm một lô ĐÃ HẾT HẠN của BANH_MI vào kho, trả về mã lô.</summary>
+    private string NhapLoHetHan(decimal soLuong = 50m)
+    {
+        using var db = MoDb();
+        db.KhoGiaoDichs.Add(new KhoGiaoDich
+        {
+            MaSanPham = "BANH_MI", MaKho = "KHO01", MaLo = "LOTP_HET_HAN", SoLuong = soLuong,
+            HanSuDung = GioVietNam.HomNay.AddDays(-3),
+            Loai = LoaiGiaoDichKho.NhapThanhPham, ThoiGianUtc = DateTime.UtcNow
+        });
+        db.SaveChanges();
+        return "LOTP_HET_HAN";
+    }
+
+    /// <summary>
+    /// Lô quá hạn có hạn dùng sớm nhất nên trước đây FEFO luôn đẩy nó lên đầu VÀ điền sẵn số lượng - đúng cái
+    /// bẫy làm người dùng xuất nhầm hàng hết hạn. Nay nó phải xuống cuối và không được gợi ý.
+    /// </summary>
+    [Fact]
+    public async Task Goi_Y_Khong_Chon_San_Lo_Da_Het_Han_Va_Day_Xuong_Cuoi()
+    {
+        Seed();
+        var loHet = NhapLoHetHan();
+        var id = await TaoAsync(Don((4, 5000)));
+
+        using var db = MoDb();
+        var goiY = await Svc(db).GoiYXuatKhoAsync(id);
+        var lo = Assert.Single(goiY).Lo;
+
+        Assert.Equal(loHet, lo[^1].MaLo);                                  // xuống cuối danh sách
+        Assert.Equal(0m, lo.Single(l => l.MaLo == loHet).GoiY);            // không điền sẵn
+        Assert.Equal(4m, lo.Where(l => l.MaLo != loHet).Sum(l => l.GoiY)); // vẫn gợi ý đủ từ lô còn hạn
+        Assert.Equal("LOTP_A", lo[0].MaLo);                                // FEFO trong nhóm còn hạn giữ nguyên
+    }
+
+    /// <summary>Chặn ở SERVER chứ không chỉ ẩn trên giao diện - app bản cũ gửi thẳng lô hết hạn cũng bị chặn.</summary>
+    [Fact]
+    public async Task Xuat_Kho_Chan_Lo_Da_Het_Han_Du_Nguoi_Dung_Co_Chon()
+    {
+        Seed();
+        var loHet = NhapLoHetHan();
+        var id = await TaoAsync(Don((4, 5000)));
+        int dongId;
+        using (var db = MoDb()) dongId = (await db.DonHangBanDongs.SingleAsync()).Id;
+
+        var kq = await ChayAsync(s => s.XuatKhoAsync(id, new[] { new PhanBoLoRequest(dongId, loHet, 4m, null) }, "NS01"));
+
+        Assert.False(kq.ThanhCong, kq.ThongBao);
+        Assert.Contains("hết hạn", kq.ThongBao);
+        Assert.Equal(50m, TonLo(loHet));   // không trừ tồn
+        using var db2 = MoDb();
+        Assert.Equal(TrangThaiDonHangBan.ChoXacNhan, (await db2.DonHangBans.SingleAsync()).TrangThai);
+    }
+
+    /// <summary>Lô còn hạn thì xuất bình thường - chốt chặn không làm hỏng luồng thường.</summary>
+    [Fact]
+    public async Task Xuat_Kho_Lo_Con_Han_Van_Binh_Thuong_Khi_Kho_Co_Lo_Het_Han()
+    {
+        Seed();
+        NhapLoHetHan();
+        var id = await TaoAsync(Don((4, 5000)));
+
+        Assert.True((await ChayAsync(s => s.XuatKhoAsync(id, null, "NS01"))).ThanhCong);
+        Assert.Equal(1m, TonLo("LOTP_A"));            // 5 - 4, lấy từ lô còn hạn sớm nhất
+        Assert.Equal(50m, TonLo("LOTP_HET_HAN"));     // lô hết hạn không bị đụng tới
     }
 
     [Fact]
@@ -410,7 +490,7 @@ public class DonHangBanServiceTests
         using var db = MoDb();
         var dao = await db.KhoGiaoDichs.Where(g => g.Loai == LoaiGiaoDichKho.HoanTacXuatBan).ToListAsync();
         Assert.Equal(2, dao.Count);
-        Assert.Equal(new DateOnly(2026, 9, 20), dao.Single(g => g.MaLo == "LOTP_A").HanSuDung);   // giữ HSD để FEFO đúng
+        Assert.Equal(GioVietNam.HomNay.AddDays(10), dao.Single(g => g.MaLo == "LOTP_A").HanSuDung);   // giữ HSD để FEFO đúng
         var don = await db.DonHangBans.SingleAsync();
         Assert.Equal(TrangThaiDonHangBan.DaHuy, don.TrangThai);
         Assert.Equal("Khách đổi ý", don.LyDoHuy);

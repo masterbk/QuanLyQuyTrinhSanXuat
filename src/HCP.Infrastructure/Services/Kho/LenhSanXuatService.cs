@@ -107,9 +107,12 @@ public sealed class LenhSanXuatService : ILenhSanXuatService
         var ket = new List<NguyenLieuCanDto>();
         foreach (var (maNl, luong) in can.OrderBy(x => x.Key))
         {
-            var ton = await TonAsync(maNl, maKho, ct);
+            // Tồn hiển thị là tồn CÒN HẠN, đúng bằng phần lúc hoàn thành được phép trừ - nếu đếm cả lô
+            // quá hạn thì xem trước báo "Đủ" rồi hoàn thành lại báo thiếu.
+            var (ton, tonHetHan) = await TonConHanAsync(maNl, maKho, ct);
             var p = theoMa.GetValueOrDefault(maNl);
-            ket.Add(new NguyenLieuCanDto(maNl, p?.TenSanPham ?? maNl, p?.DonViTinh, luong, ton, ton >= luong));
+            ket.Add(new NguyenLieuCanDto(maNl, p?.TenSanPham ?? maNl, p?.DonViTinh, luong, ton, ton >= luong,
+                                         tonHetHan));
         }
         return ket;
     }
@@ -401,15 +404,21 @@ public sealed class LenhSanXuatService : ILenhSanXuatService
                 can[ma] = can.GetValueOrDefault(ma) + luong;
         if (can.Count == 0) return KetQuaThaoTac.Loi("Các thành phẩm không còn định mức, không thể thực hiện.");
 
+        var homNay = GioVietNam.HomNay;
         var thieu = new List<string>();
         var keHoachTru = new List<(string MaNL, string MaLo, DateOnly? Hsd, decimal SoLuong)>();
         foreach (var (maNl, luong) in can)
         {
-            var lots = await LayLoFefoAsync(maNl, lenh.MaKho, ct);
+            // Không đưa nguyên liệu QUÁ HẠN vào sản xuất: thành phẩm làm ra sẽ không truy xuất được sạch,
+            // và lô quá hạn vốn phải huỷ/điều chỉnh tồn chứ không phải dùng tiếp.
+            var tatCaLo = await LayLoFefoAsync(maNl, lenh.MaKho, ct);
+            var lots = tatCaLo.Where(x => !HanDung.DaHetHan(x.Hsd, homNay)).ToList();
+            var tonHetHan = tatCaLo.Sum(x => x.Ton) - lots.Sum(x => x.Ton);
             var tongTon = lots.Sum(x => x.Ton);
             if (tongTon < luong)
             {
-                thieu.Add($"{maNl} (cần {luong:0.###}, còn {tongTon:0.###})");
+                thieu.Add($"{maNl} (cần {luong:0.###}, còn {tongTon:0.###} còn hạn"
+                          + (tonHetHan > 0 ? $"; bỏ qua {tonHetHan:0.###} đã hết hạn" : "") + ")");
                 continue;
             }
             var conCanTru = luong;
@@ -803,11 +812,18 @@ public sealed class LenhSanXuatService : ILenhSanXuatService
             .Where(g => g.MaSanPham == maSanPham && g.MaKho == maKho && g.MaLo == maLo)
             .SumAsync(g => (decimal?)g.SoLuong, ct) ?? 0m;
 
-    /// <summary>Tồn hiện tại của một nguyên liệu trong một kho (tổng mọi lô).</summary>
-    private async Task<decimal> TonAsync(string maSanPham, string maKho, CancellationToken ct) =>
-        await _db.KhoGiaoDichs
-            .Where(g => g.MaSanPham == maSanPham && g.MaKho == maKho)
-            .SumAsync(g => (decimal?)g.SoLuong, ct) ?? 0m;
+    /// <summary>
+    /// Tồn của một nguyên liệu trong một kho, tách làm hai: phần CÒN HẠN (dùng được cho sản xuất) và
+    /// phần ĐÃ HẾT HẠN (chỉ để báo cho người dùng biết vì sao tồn nhìn thấy ít hơn trong kho).
+    /// </summary>
+    private async Task<(decimal ConHan, decimal HetHan)> TonConHanAsync(
+        string maSanPham, string maKho, CancellationToken ct)
+    {
+        var homNay = GioVietNam.HomNay;
+        var lo = await LayLoFefoAsync(maSanPham, maKho, ct);
+        var conHan = lo.Where(x => !HanDung.DaHetHan(x.Hsd, homNay)).Sum(x => x.Ton);
+        return (conHan, lo.Sum(x => x.Ton) - conHan);
+    }
 
     /// <summary>Các lô còn tồn của (sản phẩm, kho), sắp theo FEFO: hết hạn sớm trước, lô không HSD sau cùng.</summary>
     private async Task<List<(string MaLo, DateOnly? Hsd, decimal Ton)>> LayLoFefoAsync(

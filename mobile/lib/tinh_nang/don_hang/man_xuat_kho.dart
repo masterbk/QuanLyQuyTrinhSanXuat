@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../../loi/api.dart';
+import '../../loi/gio_viet_nam.dart';
 import '../lenh_san_xuat/kho_du_lieu.dart' show AnhDaChon, nhanSuProvider;
 import '../lenh_san_xuat/mo_hinh.dart' show soGon;
 import 'kho_du_lieu.dart';
@@ -28,6 +29,15 @@ class _OLo {
       : soLuong = TextEditingController(text: _so(goiY));
 
   double get soLuongSo => double.tryParse(soLuong.text.replaceAll(',', '.')) ?? 0;
+
+  /// Lô đã hết hạn tính tới ngày [moc] (so theo NGÀY, bỏ phần giờ). Lô không khai hạn dùng thì không
+  /// coi là hết hạn. Máy chủ chặn xuất bán lô hết hạn; ở đây chặn sớm cho người dùng đỡ mất công.
+  bool hetHanToi(DateTime moc) =>
+      hanSuDung != null &&
+      DateTime(hanSuDung!.year, hanSuDung!.month, hanSuDung!.day)
+          .isBefore(DateTime(moc.year, moc.month, moc.day));
+
+  bool get daHetHan => hetHanToi(bayGioVietNam());
 
   void dispose() => soLuong.dispose();
 }
@@ -88,6 +98,9 @@ class _ManXuatKhoState extends ConsumerState<ManXuatKho> {
   bool _dangTaiAnh = false;
 
   bool get _guiHnC => widget.don.nguon == 'HanoiCheck';
+
+  /// Ngày hẹn giao của đơn - để cảnh báo lô còn hạn hôm nay nhưng hết hạn trước lúc giao.
+  DateTime? get _ngayGiao => widget.don.ngayGiao;
 
   @override
   void initState() {
@@ -336,9 +349,18 @@ class _ManXuatKhoState extends ConsumerState<ManXuatKho> {
                       children: [
                         Expanded(
                           flex: 3,
-                          child: Text(
-                            'Lô ${l.maLo}${l.hanSuDung == null ? '' : ' · HSD ${_ngayVn.format(l.hanSuDung!)}'}'
-                            '\nTồn ${_so(l.ton)}',
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Lô ${l.maLo}${l.hanSuDung == null ? '' : ' · HSD ${_ngayVn.format(l.hanSuDung!)}'}'
+                                '\nTồn ${_so(l.ton)}',
+                              ),
+                              if (l.daHetHan)
+                                _Nhan('ĐÃ HẾT HẠN', Theme.of(context).colorScheme.error)
+                              else if (_ngayGiao != null && l.hetHanToi(_ngayGiao!))
+                                const _Nhan('Hết hạn trước ngày giao', Colors.orange),
+                            ],
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -346,6 +368,8 @@ class _ManXuatKhoState extends ConsumerState<ManXuatKho> {
                           flex: 2,
                           child: TextFormField(
                             controller: l.soLuong,
+                            // Lô hết hạn: khoá ô nhập. Máy chủ cũng chặn nên app bản cũ vẫn an toàn.
+                            enabled: !l.daHetHan,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: const InputDecoration(labelText: 'Xuất', border: OutlineInputBorder()),
                             onChanged: (_) => setState(() {}),
@@ -357,6 +381,22 @@ class _ManXuatKhoState extends ConsumerState<ManXuatKho> {
             ],
           ),
         ),
+      );
+}
+
+/// Nhãn nhỏ cảnh báo hạn dùng của lô.
+class _Nhan extends StatelessWidget {
+  final String chu;
+  final Color mau;
+
+  const _Nhan(this.chu, this.mau);
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.only(top: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(color: mau, borderRadius: BorderRadius.circular(4)),
+        child: Text(chu, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
       );
 }
 

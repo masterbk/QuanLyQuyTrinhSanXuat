@@ -289,7 +289,11 @@ class NguyenLieuCan {
   final String tenNguyenLieu;
   final String? donViTinh;
   final double can;
+  /// Tồn CÒN HẠN - phần được phép trừ khi hoàn thành lệnh.
   final double ton;
+
+  /// Tồn đã quá hạn, không dùng cho sản xuất. Chỉ để giải thích vì sao tồn nhìn thấy ít hơn trong kho.
+  final double tonHetHan;
   final bool du;
 
   const NguyenLieuCan({
@@ -298,6 +302,7 @@ class NguyenLieuCan {
     this.donViTinh,
     required this.can,
     required this.ton,
+    this.tonHetHan = 0,
     required this.du,
   });
 
@@ -307,6 +312,7 @@ class NguyenLieuCan {
         donViTinh: j['donViTinh'] as String?,
         can: _so(j['can']),
         ton: _so(j['ton']),
+        tonHetHan: _so(j['tonHetHan']),
         du: j['du'] as bool? ?? false,
       );
 }

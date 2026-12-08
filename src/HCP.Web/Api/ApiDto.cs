@@ -97,8 +97,10 @@ public sealed record NguyenLieuCanRequest(string MaKho, IReadOnlyList<DongSanPha
 
 public sealed record DongSanPhamRequest(string MaThanhPham, decimal SoLuong);
 
+/// <summary><c>Ton</c> là tồn CÒN HẠN (phần được phép trừ khi hoàn thành lệnh); <c>TonHetHan</c> là phần
+/// quá hạn bị bỏ qua - gửi kèm để app giải thích được vì sao tồn nhìn thấy ít hơn trong kho.</summary>
 public sealed record NguyenLieuCanDtoApi(string MaNguyenLieu, string TenNguyenLieu, string? DonViTinh,
-                                         decimal Can, decimal Ton, bool Du);
+                                         decimal Can, decimal Ton, bool Du, decimal TonHetHan = 0);
 
 public sealed record ThanhPhamDto(string MaSanPham, string TenSanPham, string? DonViTinh,
                                   string? MaQuyTrinh);

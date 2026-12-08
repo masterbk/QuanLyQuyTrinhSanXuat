@@ -1,3 +1,4 @@
+using HCP.Domain;
 using HCP.Domain.Entities.Business;
 using HCP.Domain.Enums;
 using HCP.Infrastructure.HanoiCheck;
@@ -48,9 +49,10 @@ public class DonSuatAnTests
         db.Warehouses.Add(new Warehouse { MaKho = "KHO01", TenKho = "Kho bếp", DiaChi = "HN" });
         db.KhachHangs.Add(new KhachHang { MaKhachHang = "KH01", TenKhachHang = "MN Hoa Sen", Loai = LoaiKhachHang.TruongHoc });
         db.Staff.Add(new Staff { MaNhanSu = "NS01", HoTen = "Người giao" });
-        Nhap(db, "TP-THIT", "L-T1", 2, new DateOnly(2026, 10, 20));
-        Nhap(db, "TP-THIT", "L-T2", 5, new DateOnly(2026, 10, 25));
-        Nhap(db, "TP-RAU", "L-R1", 1, new DateOnly(2026, 10, 18));
+        // Hạn dùng tương đối theo hôm nay: xuất kho chặn lô đã hết hạn.
+        Nhap(db, "TP-THIT", "L-T1", 2, GioVietNam.HomNay.AddDays(10));
+        Nhap(db, "TP-THIT", "L-T2", 5, GioVietNam.HomNay.AddDays(15));
+        Nhap(db, "TP-RAU", "L-R1", 1, GioVietNam.HomNay.AddDays(8));
         db.Dishes.Add(new Dish
         {
             MaMonAn = "MA-1", TenMonAn = "Thịt xào rau", NhomTuoiId = 1,

@@ -17,8 +17,11 @@ public sealed record NguyenLieuCanDto(
     string TenNguyenLieu,
     string? DonViTinh,
     decimal Can,
+    /// <summary>Tồn CÒN HẠN - đúng phần được phép trừ khi hoàn thành lệnh.</summary>
     decimal Ton,
-    bool Du);
+    bool Du,
+    /// <summary>Tồn đã hết hạn, không được dùng cho sản xuất; chỉ để giải thích cho người dùng.</summary>
+    decimal TonHetHan = 0);
 
 /// <summary>
 /// Lệnh sản xuất nội bộ: mỗi lệnh gồm NHIỀU thành phẩm, mỗi thành phẩm là một lô riêng có

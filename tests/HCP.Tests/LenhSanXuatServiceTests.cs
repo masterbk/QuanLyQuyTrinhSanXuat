@@ -1,3 +1,4 @@
+using HCP.Domain;
 using HCP.Domain.Constants;
 using HCP.Domain.Entities.Business;
 using HCP.Domain.Entities.Infrastructure;
@@ -72,6 +73,8 @@ public class LenhSanXuatServiceTests
         db.SaveChanges();
     }
 
+    /// <summary>Nhập bột mì vào kho. Hạn dùng truyền vào TƯƠNG ĐỐI theo hôm nay - sản xuất nay chặn
+    /// nguyên liệu quá hạn nên để ngày cố định thì test tự hỏng khi ngày đó trôi qua.</summary>
     private void NhapBot(string lo, decimal sl, DateOnly hsd)
     {
         using var db = MoDb();
@@ -99,7 +102,7 @@ public class LenhSanXuatServiceTests
     {
         MaThanhPham = maTp, SoLuong = sl, MaLoThanhPham = loTp, MaQuyTrinh = "QT01", Khau = Khau(),
         // v2.7: lô đồng bộ bắt buộc hạn dùng -> mặc định sẵn để test chạy; test cần giá trị riêng thì truyền hsd.
-        HanSuDung = hsd ?? new DateOnly(2026, 12, 31)
+        HanSuDung = hsd ?? GioVietNam.HomNay.AddDays(30)
     };
 
     /// <summary>Lệnh một sản phẩm BANH_MI lô LOTP1.</summary>
@@ -141,8 +144,8 @@ public class LenhSanXuatServiceTests
     public async Task Thuc_Hien_Tru_Nguyen_Lieu_FEFO_Va_Cong_Thanh_Pham()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 0.6m, new DateOnly(2026, 1, 1));  // hết hạn sớm -> xuất trước
-        NhapBot("LO_B", 0.6m, new DateOnly(2026, 6, 1));
+        NhapBot("LO_A", 0.6m, GioVietNam.HomNay.AddDays(5));  // hết hạn sớm -> xuất trước
+        NhapBot("LO_B", 0.6m, GioVietNam.HomNay.AddDays(20));
 
         var id = await TaoAsync(Lenh(10));                 // cần 10 * 0.1 = 1.0 kg bột
         var kq = await HoanThanhAsync(id);
@@ -162,11 +165,62 @@ public class LenhSanXuatServiceTests
         Assert.Equal(0.4m, tieuHao.Single(t => t.MaLo == "LO_B").SoLuong);
     }
 
+    // ===== Chặn nguyên liệu quá hạn =====
+
+    /// <summary>Nguyên liệu quá hạn không được đưa vào sản xuất, dù tổng tồn trong kho vẫn nhìn thấy đủ.</summary>
+    [Fact]
+    public async Task Khong_Dung_Nguyen_Lieu_Da_Het_Han_De_San_Xuat()
+    {
+        SeedDanhMuc();
+        NhapBot("LO_HET_HAN", 5m, GioVietNam.HomNay.AddDays(-2));   // quá hạn, hạn sớm nhất
+
+        var id = await TaoAsync(Lenh(10));   // cần 1.0 kg bột
+        var kq = await HoanThanhAsync(id);
+
+        Assert.False(kq.ThanhCong, kq.ThongBao);
+        Assert.Contains("Không đủ nguyên liệu", kq.ThongBao);
+        Assert.Contains("đã hết hạn", kq.ThongBao);
+        Assert.Equal(5m, TonLo("BOT_MI", "LO_HET_HAN"));   // không trừ gì
+    }
+
+    /// <summary>Có lô quá hạn lẫn lô còn hạn: chỉ lấy lô còn hạn, không đụng lô quá hạn dù nó hết hạn sớm hơn.</summary>
+    [Fact]
+    public async Task Bo_Qua_Lo_Het_Han_Va_Tru_Tu_Lo_Con_Han()
+    {
+        SeedDanhMuc();
+        NhapBot("LO_HET_HAN", 5m, GioVietNam.HomNay.AddDays(-2));
+        NhapBot("LO_CON_HAN", 5m, GioVietNam.HomNay.AddDays(10));
+
+        var id = await TaoAsync(Lenh(10));   // cần 1.0 kg bột
+        Assert.True((await HoanThanhAsync(id)).ThanhCong);
+
+        Assert.Equal(5m, TonLo("BOT_MI", "LO_HET_HAN"));   // giữ nguyên
+        Assert.Equal(4m, TonLo("BOT_MI", "LO_CON_HAN"));   // 5 - 1
+    }
+
+    /// <summary>Xem trước nguyên liệu phải đếm đúng phần CÒN HẠN, không thì báo "Đủ" rồi hoàn thành lại báo thiếu.</summary>
+    [Fact]
+    public async Task Xem_Truoc_Nguyen_Lieu_Chi_Tinh_Ton_Con_Han()
+    {
+        SeedDanhMuc();
+        NhapBot("LO_HET_HAN", 5m, GioVietNam.HomNay.AddDays(-2));
+        NhapBot("LO_CON_HAN", 0.4m, GioVietNam.HomNay.AddDays(10));
+
+        using var db = MoDb();
+        var xem = await Svc(db).TinhNguyenLieuCanAsync(new[] { ("BANH_MI", 10m) }, "KHO01");
+
+        var bot = Assert.Single(xem);
+        Assert.Equal(1.0m, bot.Can);
+        Assert.Equal(0.4m, bot.Ton);        // chỉ tính lô còn hạn
+        Assert.Equal(5m, bot.TonHetHan);    // nói rõ phần bị bỏ qua
+        Assert.False(bot.Du);
+    }
+
     [Fact]
     public async Task Hoan_Thanh_Ghi_Han_Dung_Lo_Nhap_O_Buoc_Hoan_Thanh()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var id = await TaoAsync(Lenh(10));   // dòng sản phẩm KHÔNG khai hạn dùng lúc tạo
 
@@ -199,7 +253,7 @@ public class LenhSanXuatServiceTests
     public async Task Lo_Dong_Bo_Nhan_Han_Dung_Gui_Luc_Hoan_Thanh_Khong_Bao_Thieu()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var lenh = Lenh(10);
         lenh.TaoLoDongBo = true;
@@ -227,7 +281,7 @@ public class LenhSanXuatServiceTests
     public async Task Lo_Dong_Bo_Thieu_Han_Dung_Thi_Bi_Chan()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var lenh = Lenh(10);
         lenh.TaoLoDongBo = true;
@@ -245,7 +299,7 @@ public class LenhSanXuatServiceTests
     public async Task Thieu_Nguyen_Lieu_Thi_Khong_Tru_Gi()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 0.5m, new DateOnly(2026, 1, 1)); // chỉ 0.5kg, cần 1.0kg
+        NhapBot("LO_A", 0.5m, GioVietNam.HomNay.AddDays(5)); // chỉ 0.5kg, cần 1.0kg
 
         var id = await TaoAsync(Lenh(10));
         var kq = await HoanThanhAsync(id);
@@ -264,7 +318,7 @@ public class LenhSanXuatServiceTests
     public async Task Khong_Co_Quyen_Nhap_Lieu_Thi_Phai_La_Nguoi_Thuc_Hien_Cua_Lenh_Moi_Hoan_Thanh_Duoc()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 6, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(20));
         var id = await TaoAsync(Lenh(10));   // 2 khâu đều gán sẵn NS01 (mặc định của Khau())
         var anh = await AnhAsync(id);
 
@@ -295,7 +349,7 @@ public class LenhSanXuatServiceTests
     public async Task Khong_Thuc_Hien_Hai_Lan()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var id = await TaoAsync(Lenh(10));
         Assert.True((await HoanThanhAsync(id)).ThanhCong);
@@ -309,7 +363,7 @@ public class LenhSanXuatServiceTests
     {
         // Định mức 0.1 kg/cái + hao hụt 10% -> làm 10 cái cần 10 × 0.1 × 1.1 = 1.1 kg.
         SeedDanhMuc(haoHut: 10m);
-        NhapBot("LO1", 2m, new DateOnly(2026, 1, 1));
+        NhapBot("LO1", 2m, GioVietNam.HomNay.AddDays(5));
 
         var id = await TaoAsync(Lenh(10));
         Assert.True((await HoanThanhAsync(id)).ThanhCong);
@@ -323,7 +377,7 @@ public class LenhSanXuatServiceTests
     {
         SeedDanhMuc();
         // BANH_MI 10 cần 1.0kg, BANH_NGOT 5 cần 1.0kg: riêng lẻ dòng nào cũng "đủ" với 1.5kg, tổng 2.0kg thì thiếu.
-        NhapBot("LO_A", 1.5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 1.5m, GioVietNam.HomNay.AddDays(5));
 
         var lenh = Lenh(10);
         lenh.SanPham.Add(DongSp("BANH_NGOT", 5, "LO-20260906-002"));
@@ -348,8 +402,8 @@ public class LenhSanXuatServiceTests
     public async Task Nhieu_San_Pham_Nhap_Tung_Lo_Va_Chia_Tieu_Hao_Theo_Nhu_Cau()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 1.2m, new DateOnly(2026, 1, 1));
-        NhapBot("LO_B", 1.0m, new DateOnly(2026, 6, 1));
+        NhapBot("LO_A", 1.2m, GioVietNam.HomNay.AddDays(5));
+        NhapBot("LO_B", 1.0m, GioVietNam.HomNay.AddDays(20));
 
         var lenh = Lenh(10);                                  // 1.0kg
         lenh.SanPham.Add(DongSp("BANH_NGOT", 5, "LO-20260906-002"));    // 1.0kg
@@ -383,7 +437,7 @@ public class LenhSanXuatServiceTests
     public async Task Moi_San_Pham_Deu_Phai_Co_Anh()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var lenh = Lenh(10);
         lenh.SanPham.Add(DongSp("BANH_NGOT", 5, "LO-20260906-002"));
@@ -448,8 +502,8 @@ public class LenhSanXuatServiceTests
     public async Task Tao_Lo_Dong_Bo_Moi_Khau_La_Mot_Buoc_Kem_Nguoi_Thuc_Hien()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 0.6m, new DateOnly(2026, 1, 1));
-        NhapBot("LO_B", 0.6m, new DateOnly(2026, 6, 1));
+        NhapBot("LO_A", 0.6m, GioVietNam.HomNay.AddDays(5));
+        NhapBot("LO_B", 0.6m, GioVietNam.HomNay.AddDays(20));
 
         var lenh = Lenh(10);
         lenh.TaoLoDongBo = true;
@@ -488,7 +542,7 @@ public class LenhSanXuatServiceTests
     public async Task Sua_Nguoi_Thuc_Hien_Luc_Hoan_Thanh()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var lenh = Lenh(10);
         lenh.TaoLoDongBo = true;
@@ -531,8 +585,8 @@ public class LenhSanXuatServiceTests
     public async Task Huy_Lenh_Da_Thuc_Hien_Tra_Lai_Nguyen_Lieu_Va_Thu_Hoi_Moi_Lo()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 1.2m, new DateOnly(2026, 1, 1));
-        NhapBot("LO_B", 1.0m, new DateOnly(2026, 6, 1));
+        NhapBot("LO_A", 1.2m, GioVietNam.HomNay.AddDays(5));
+        NhapBot("LO_B", 1.0m, GioVietNam.HomNay.AddDays(20));
 
         var lenh = Lenh(10);
         lenh.SanPham.Add(DongSp("BANH_NGOT", 5, "LO-20260906-002"));
@@ -562,14 +616,14 @@ public class LenhSanXuatServiceTests
         Assert.Equal(4, await db2.KhoGiaoDichs.CountAsync(g => g.Loai == LoaiGiaoDichKho.HoanTacSanXuat));
         var daoLoA = await db2.KhoGiaoDichs.SingleAsync(
             g => g.Loai == LoaiGiaoDichKho.HoanTacSanXuat && g.MaLo == "LO_A");
-        Assert.Equal(new DateOnly(2026, 1, 1), daoLoA.HanSuDung);
+        Assert.Equal(GioVietNam.HomNay.AddDays(5), daoLoA.HanSuDung);
     }
 
     [Fact]
     public async Task Khong_Huy_Duoc_Khi_Mot_Lo_Thanh_Pham_Da_Ban_Bot()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var lenh = Lenh(10);
         lenh.SanPham.Add(DongSp("BANH_NGOT", 5, "LO-20260906-002"));
@@ -605,7 +659,7 @@ public class LenhSanXuatServiceTests
     public async Task Huy_Lenh_Xoa_Lo_Dong_Bo_Va_Go_Khoi_Hang_Doi_Khi_Chua_Gui()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 2m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 2m, GioVietNam.HomNay.AddDays(5));
 
         var lenh = Lenh(10);
         lenh.TaoLoDongBo = true;
@@ -631,7 +685,7 @@ public class LenhSanXuatServiceTests
     public async Task Huy_Lenh_Da_Gui_HnC_Van_Huy_Nhung_Canh_Bao()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 2m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 2m, GioVietNam.HomNay.AddDays(5));
 
         var lenh = Lenh(10);
         lenh.TaoLoDongBo = true;
@@ -664,7 +718,7 @@ public class LenhSanXuatServiceTests
     public async Task Huy_Bat_Buoc_Ly_Do_Va_Khong_Huy_Lenh_Nhap()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 2m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 2m, GioVietNam.HomNay.AddDays(5));
 
         var id = await TaoAsync(Lenh(10));
         using (var db = MoDb())
@@ -686,7 +740,7 @@ public class LenhSanXuatServiceTests
     public async Task Khong_Xoa_Duoc_Lenh_Da_Thuc_Hien_Va_Da_Huy()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 2m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 2m, GioVietNam.HomNay.AddDays(5));
 
         var id = await TaoAsync(Lenh(10));
         Assert.True((await HoanThanhAsync(id)).ThanhCong);
@@ -758,7 +812,7 @@ public class LenhSanXuatServiceTests
     public async Task Sua_Lenh_Giu_Ma_Lenh_Giu_Ma_Lo_Cu_Va_Cap_Ma_Cho_Dong_Moi()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var lenhGoc = Lenh(10);
         lenhGoc.SanPham.Add(DongSp("BANH_NGOT", 5, ""));
@@ -801,7 +855,7 @@ public class LenhSanXuatServiceTests
         // Màn Sửa dựng bản sao MANG ĐÚNG Id của khâu đã lưu (MoSuaAsync/SaoKhau). Trước đây điều này làm
         // CapNhatAsync xung đột khoá EF (vừa xoá vừa thêm khâu cùng Id) -> ném lỗi -> nút Lưu treo.
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var id = await TaoAsync(Lenh(10));
 
@@ -849,7 +903,7 @@ public class LenhSanXuatServiceTests
     public async Task Khong_Sua_Duoc_Lenh_Da_Hoan_Thanh_Hoac_Da_Huy()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
 
         var id = await TaoAsync(Lenh(10));
         Assert.True((await HoanThanhAsync(id)).ThanhCong);
@@ -915,7 +969,7 @@ public class LenhSanXuatServiceTests
     public async Task Lap_Lenh_Khong_Can_Nguoi_Thuc_Hien_Nhung_Hoan_Thanh_Thi_Phai_Co()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 2m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 2m, GioVietNam.HomNay.AddDays(5));
         var id = await TaoAsync(LenhChuaCoNguoi(10));   // lập lệnh không chọn người
 
         var kq = await HoanThanhAsync(id);
@@ -988,7 +1042,7 @@ public class LenhSanXuatServiceTests
     public async Task Khong_Bat_Tao_Lo_Thi_Khong_Sinh_Batch()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 2m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 2m, GioVietNam.HomNay.AddDays(5));
 
         var id = await TaoAsync(Lenh(10));   // TaoLoDongBo mặc định false
         Assert.True((await HoanThanhAsync(id)).ThanhCong);
@@ -1004,7 +1058,7 @@ public class LenhSanXuatServiceTests
     public async Task Moi_Lo_Toi_Da_10_Anh_Theo_Gioi_Han_HanoiCheck()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 5m, new DateOnly(2026, 1, 1));
+        NhapBot("LO_A", 5m, GioVietNam.HomNay.AddDays(5));
         var lenhAnh = Lenh(10);
         lenhAnh.TaoLoDongBo = true;          // giới hạn album chỉ áp khi lệnh tạo Lô đồng bộ
         var id = await TaoAsync(lenhAnh);
@@ -1027,7 +1081,7 @@ public class LenhSanXuatServiceTests
     public async Task Gui_Thong_Bao_Day_Luc_Tao_Va_Hoan_Thanh_Cho_Nhan_Vien_San_Xuat()
     {
         SeedDanhMuc();
-        NhapBot("LO_A", 1m, new DateOnly(2026, 6, 1));
+        NhapBot("LO_A", 1m, GioVietNam.HomNay.AddDays(20));
         var push = new FakePushNotificationService();
 
         var lenh = Lenh(5);

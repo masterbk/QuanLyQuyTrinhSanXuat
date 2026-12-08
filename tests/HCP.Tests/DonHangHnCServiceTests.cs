@@ -1,3 +1,4 @@
+using HCP.Domain;
 using HCP.Domain.Constants;
 using HCP.Domain.Entities.Business;
 using HCP.Domain.Enums;
@@ -49,7 +50,8 @@ public class DonHangHnCServiceTests
         db.Warehouses.Add(new Warehouse { MaKho = "K-01", TenKho = "Kho 1", DiaChi = "HN" });
         db.Warehouses.Add(new Warehouse { MaKho = "K-02", TenKho = "Kho 2", DiaChi = "HN" });
         db.Staff.Add(new Staff { MaNhanSu = "VC-03", HoTen = "Người giao" });
-        foreach (var (lo, hsd) in new[] { ("LO_A", new DateOnly(2026, 9, 20)), ("LO_B", new DateOnly(2026, 9, 30)) })
+        // Hạn dùng tương đối theo hôm nay: xuất kho chặn lô đã hết hạn.
+        foreach (var (lo, hsd) in new[] { ("LO_A", GioVietNam.HomNay.AddDays(10)), ("LO_B", GioVietNam.HomNay.AddDays(20)) })
         {
             db.KhoGiaoDichs.Add(new KhoGiaoDich
             {

@@ -1,4 +1,4 @@
-@page "/app/lenh-san-xuat"
+﻿@page "/app/lenh-san-xuat"
 @using System.Security.Claims
 @using HCP.Domain.Constants
 @using HCP.Domain.Entities.Business
@@ -432,13 +432,22 @@ else
                 <HeaderContent>
                     <MudTh>Nguyên liệu</MudTh>
                     <MudTh Style="text-align:right">Cần</MudTh>
-                    <MudTh Style="text-align:right">Tồn</MudTh>
+                    <MudTh Style="text-align:right">Tồn còn hạn</MudTh>
                     <MudTh>Đủ?</MudTh>
                 </HeaderContent>
                 <RowTemplate>
                     <MudTd>@context.TenNguyenLieu</MudTd>
                     <MudTd Style="text-align:right">@context.Can.ToString("0.###") @context.DonViTinh</MudTd>
-                    <MudTd Style="text-align:right">@context.Ton.ToString("0.###")</MudTd>
+                    <MudTd Style="text-align:right">
+                        @context.Ton.ToString("0.###")
+                        @if (context.TonHetHan > 0)
+                        {
+                            @* Lô quá hạn không được đưa vào sản xuất - nói rõ để khỏi tưởng tồn bị tính sai. *@
+                            <MudText Typo="Typo.caption" Class="mud-text-warning d-block">
+                                (bỏ qua @context.TonHetHan.ToString("0.###") đã hết hạn)
+                            </MudText>
+                        }
+                    </MudTd>
                     <MudTd>
                         @if (context.Du)
                         {

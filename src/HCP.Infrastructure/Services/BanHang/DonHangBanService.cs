@@ -1,3 +1,4 @@
+using HCP.Domain;
 using HCP.Domain.Constants;
 using HCP.Domain.Entities.Business;
 using HCP.Domain.Enums;
@@ -100,6 +101,25 @@ public interface IDonHangBanService
     /// <summary>Nhân viên giao hàng nhận đơn đang "Chờ giao hàng" (đã xuất kho, chưa có người giao): gán mình
     /// làm người giao rồi chuyển đơn sang "Đang giao".</summary>
     Task<KetQuaThaoTac> NhanDonAsync(int id, string maNhanSu, CancellationToken ct = default);
+
+    /// <summary>
+    /// Đổi người giao của đơn ĐÃ XUẤT KHO (Chờ giao hàng / Đang giao) và đẩy sang HanoiCheck. Khác
+    /// <see cref="NhanDonAsync"/> ở chỗ đây là quản trị chỉ định thay cho người khác, kể cả khi đơn đã có
+    /// người nhận. Đơn đang "Chờ giao hàng" mà gán được người giao thì chuyển luôn sang "Đang giao".
+    ///
+    /// HanoiCheck không khoá ma_nguoi_giao theo trạng thái (khác phan_bo), nên đổi lúc đơn đang giao vẫn được.
+    /// </summary>
+    Task<KetQuaThaoTac> DoiNguoiGiaoAsync(int id, string maNhanSu, CancellationToken ct = default);
+
+    /// <summary>
+    /// Khai LẠI nguồn hàng (lô + kho + số lượng từng dòng) của đơn HanoiCheck đã xuất kho, theo đúng phân bổ
+    /// đang lưu trong hệ thống. Dùng khi phân bổ trong hệ thống đã sửa mà HanoiCheck còn giữ bản cũ.
+    ///
+    /// Đặc tả v2.7.1 mục 11.k ghi rõ phan_bo "chỉ khai được khi đơn ở Chờ xác nhận hoặc Đang chuẩn bị", nên với
+    /// đơn đã "Đang giao" nhiều khả năng HanoiCheck trả 422 - khi đó phải liên hệ bộ phận hỗ trợ của họ. Hàm này
+    /// trả nguyên thông báo của HanoiCheck để biết đường xử lý.
+    /// </summary>
+    Task<KetQuaThaoTac> KhaiLaiNguonHangAsync(int id, CancellationToken ct = default);
 
     /// <summary>Tìm đơn theo nội dung mã QR: QR tra cứu của hệ thống, link truy xuất HanoiCheck, hoặc chính mã đơn.</summary>
     Task<DonHangBan?> TimTheoQrAsync(string noiDung, CancellationToken ct = default);
@@ -281,6 +301,7 @@ public sealed class DonHangBanService : IDonHangBanService
                 tonConLai[(sp, l.MaLo)] = (l.Hsd, l.Ton);
 
         var now = DateTime.UtcNow;
+        var homNaySua = GioVietNam.HomNay;
         var butToan = new List<KhoGiaoDich>();
         var allocMoi = new Dictionary<int, List<(string MaLo, DateOnly? Hsd, decimal SoLuong)>>();
 
@@ -317,7 +338,9 @@ public sealed class DonHangBanService : IDonHangBanService
         {
             var alloc = dong.XuatLo.Select(x => (MaLo: x.MaLo, Hsd: x.HanSuDung, SoLuong: x.SoLuong)).ToList();
             var canTru = delta;
-            var loFefo = tonConLai.Where(k => k.Key.Sp == dong.MaThanhPham && k.Value.Ton > 0)
+            // Bỏ hẳn lô đã hết hạn: tăng số lượng cũng là xuất bán thêm, không được lấy hàng quá hạn.
+            var loFefo = tonConLai
+                .Where(k => k.Key.Sp == dong.MaThanhPham && k.Value.Ton > 0 && !HanDung.DaHetHan(k.Value.Hsd, homNaySua))
                 .OrderBy(k => k.Value.Hsd ?? DateOnly.MaxValue).ThenBy(k => k.Key.Lo).ToList();
             foreach (var lo in loFefo)
             {
@@ -336,8 +359,8 @@ public sealed class DonHangBanService : IDonHangBanService
                 else alloc.Add((lo.Key.Lo, lo.Value.Hsd, tru));
             }
             if (canTru > 0)
-                return KetQuaThaoTac.Loi($"Không đủ tồn \"{dong.MaThanhPham}\" để tăng lên {moi:0.###} "
-                                         + $"(còn thiếu {canTru:0.###}).");
+                return KetQuaThaoTac.Loi($"Không đủ tồn \"{dong.MaThanhPham}\" còn hạn để tăng lên {moi:0.###} "
+                                         + $"(còn thiếu {canTru:0.###}; lô đã hết hạn không được tính).");
             allocMoi[dong.Id] = alloc.Where(a => a.SoLuong > 0).ToList();
         }
 
@@ -628,13 +651,17 @@ public sealed class DonHangBanService : IDonHangBanService
                 .ToDictionary(g => g.Key, g => g.Select(x => x.MaLo!).Distinct().ToList());
         }
 
+        var homNay = GioVietNam.HomNay;
         var conLai = new Dictionary<string, List<(string MaLo, DateOnly? Hsd, decimal Ton)>>();
         foreach (var m in ma)
         {
             var lots = await LayLoFefoAsync(m, don.MaKho, ct);
             if (loHnC.TryGetValue(m, out var uuTien))
                 lots = lots.OrderBy(l => uuTien.IndexOf(l.MaLo) is var i && i >= 0 ? i : int.MaxValue).ToList();
-            conLai[m] = lots;
+            // Lô ĐÃ HẾT HẠN xuống cuối danh sách (OrderBy ổn định nên thứ tự FEFO/HnC bên trên được giữ) và
+            // bên dưới không điền sẵn số lượng cho nó. Vẫn hiển thị để người dùng thấy lô đó đang tồn, nhưng
+            // không còn là lựa chọn mặc định - trước đây lô quá hạn có hạn sớm nhất nên luôn đứng đầu.
+            conLai[m] = lots.OrderBy(l => HanDung.DaHetHan(l.Hsd, homNay) ? 1 : 0).ToList();
         }
         var daGoiY = new Dictionary<(string, string), decimal>();
 
@@ -646,7 +673,9 @@ public sealed class DonHangBanService : IDonHangBanService
             foreach (var lot in conLai[n.MaHang])
             {
                 var daDung = daGoiY.GetValueOrDefault((n.MaHang, lot.MaLo));
-                var goiY = Math.Min(canPhanBo, Math.Max(0, lot.Ton - daDung));
+                var goiY = HanDung.DaHetHan(lot.Hsd, homNay)
+                    ? 0
+                    : Math.Min(canPhanBo, Math.Max(0, lot.Ton - daDung));
                 if (goiY > 0)
                 {
                     daGoiY[(n.MaHang, lot.MaLo)] = daDung + goiY;
@@ -717,13 +746,21 @@ public sealed class DonHangBanService : IDonHangBanService
         var tonLo = goiY.SelectMany(g => g.Lo.Select(x => (g.MaThanhPham, x.MaLo, x.HanSuDung, x.Ton)))
             .DistinctBy(x => (x.MaThanhPham, x.MaLo))
             .ToDictionary(x => (x.MaThanhPham, x.MaLo), x => (x.HanSuDung, x.Ton));
+        var homNayXuat = GioVietNam.HomNay;
         foreach (var nhom in chot.GroupBy(p => (MaHang(p), p.MaLo)))
         {
+            var co = tonLo.TryGetValue(nhom.Key, out var t);
             var can = nhom.Sum(p => p.SoLuong);
-            var ton = tonLo.TryGetValue(nhom.Key, out var t) ? t.Ton : 0;
+            var ton = co ? t.Ton : 0;
             if (can > ton)
                 return KetQuaThaoTac.Loi($"Lô \"{nhom.Key.MaLo}\" của \"{nhom.Key.Item1}\" chỉ còn {ton:0.###}, "
                                          + $"không xuất được {can:0.###}.");
+
+            // Chặn cứng hàng quá hạn: kiểm ở server nên app bản cũ cũng được chặn.
+            if (co && HanDung.DaHetHan(t.HanSuDung, homNayXuat))
+                return KetQuaThaoTac.Loi($"Lô \"{nhom.Key.MaLo}\" của \"{nhom.Key.Item1}\" đã hết hạn ngày "
+                    + $"{t.HanSuDung:dd/MM/yyyy} - không xuất bán được. Chọn lô khác; nếu hạn dùng nhập sai thì "
+                    + "sửa ở màn Lô sản xuất rồi xuất lại.");
         }
 
         // Đơn nguồn HanoiCheck: luôn đẩy "process" (khai nguồn hàng từng dòng - hàng đã thật sự rời kho) ngay khi
@@ -889,6 +926,97 @@ public sealed class DonHangBanService : IDonHangBanService
     /// <summary>Số ảnh tối đa gửi sang HanoiCheck cho một đơn (ảnh tổng quan / ảnh giao hàng): đặc tả v2.7 nới
     /// 1-3 lên 1-10, nên dù lưu nhiều hơn vẫn chỉ gửi 10 ảnh đầu.</summary>
     public const int SoAnhGuiHnC = 10;
+
+    /// <inheritdoc />
+    public async Task<KetQuaThaoTac> DoiNguoiGiaoAsync(int id, string maNhanSu, CancellationToken ct = default)
+    {
+        maNhanSu = (maNhanSu ?? "").Trim();
+        if (maNhanSu.Length == 0) return KetQuaThaoTac.Loi("Vui lòng chọn người giao.");
+
+        var don = await QueryDayDu().FirstOrDefaultAsync(d => d.Id == id, ct);
+        if (don is null) return KetQuaThaoTac.Loi("Không tìm thấy đơn hàng.");
+        if (don.TrangThai is not (TrangThaiDonHangBan.ChoGiaoHang or TrangThaiDonHangBan.DangGiao))
+            return KetQuaThaoTac.Loi("Chỉ đổi người giao cho đơn đã xuất kho và chưa giao xong.");
+
+        var nhanSu = await _db.Staff.AsNoTracking().FirstOrDefaultAsync(s => s.MaNhanSu == maNhanSu, ct);
+        if (nhanSu is null) return KetQuaThaoTac.Loi($"Không tìm thấy nhân sự \"{maNhanSu}\".");
+        if (!nhanSu.TrangThai) return KetQuaThaoTac.Loi($"{nhanSu.HoTen} đang ở trạng thái nghỉ.");
+        if (string.Equals(don.MaNguoiGiao, maNhanSu, StringComparison.OrdinalIgnoreCase))
+            return KetQuaThaoTac.Ok($"{nhanSu.HoTen} đang là người giao đơn \"{don.MaDonHang}\".");
+
+        var chuaCoNguoiGiao = don.TrangThai == TrangThaiDonHangBan.ChoGiaoHang;
+
+        // Đẩy sang HanoiCheck TRƯỚC khi lưu - lỗi thật thì không đổi gì, bấm lại được (process ghi đè).
+        // KHÔNG gửi chi_tiet: nguồn hàng đã khai giữ nguyên, chỉ đổi người giao.
+        if (don.Nguon == NguonDonHang.HanoiCheck && don.MaDonHnC is not null && _db.TenantInfo?.Id is { } tenantId)
+        {
+            var ket = await _orderCommandClient.XuLyDonAsync(tenantId, don.MaDonHnC, new ProcessOrderRequest
+            {
+                MaNguoiGiao = maNhanSu,
+                GhiChu = don.GhiChu
+            }, ct);
+            if (!ket.ThanhCong && !ket.ChuaCauHinh)
+                return KetQuaThaoTac.Loi($"Không đổi được người giao trên HanoiCheck: {ket.ThongBao}");
+
+            // Đơn còn "Chờ giao hàng": nay đã có người giao nên đẩy nốt trạng thái, giống lúc nhân viên tự nhận.
+            if (ket.ThanhCong && chuaCoNguoiGiao)
+            {
+                var ketTt = await _orderCommandClient.DoiTrangThaiAsync(tenantId, don.MaDonHnC, "DANG_GIAO", null, ct);
+                if (!ketTt.ThanhCong)
+                    return KetQuaThaoTac.Loi($"Đã đổi người giao nhưng không đẩy được trạng thái \"Đang giao\" "
+                                             + $"sang HanoiCheck: {ketTt.ThongBao}");
+                don.TrangThaiHnC = "DANG_GIAO";
+            }
+        }
+
+        var cu = don.MaNguoiGiao;
+        don.MaNguoiGiao = maNhanSu;
+        if (chuaCoNguoiGiao) don.TrangThai = TrangThaiDonHangBan.DangGiao;
+        await _db.SaveChangesAsync(ct);
+
+        var tenCu = cu is null
+            ? null
+            : await _db.Staff.AsNoTracking().Where(s => s.MaNhanSu == cu).Select(s => s.HoTen).FirstOrDefaultAsync(ct);
+        return KetQuaThaoTac.Ok(cu is null
+            ? $"Đã giao đơn \"{don.MaDonHang}\" cho {nhanSu.HoTen}."
+            : $"Đơn \"{don.MaDonHang}\" đổi người giao từ {tenCu ?? cu} sang {nhanSu.HoTen}.");
+    }
+
+    /// <inheritdoc />
+    public async Task<KetQuaThaoTac> KhaiLaiNguonHangAsync(int id, CancellationToken ct = default)
+    {
+        var don = await QueryDayDu().FirstOrDefaultAsync(d => d.Id == id, ct);
+        if (don is null) return KetQuaThaoTac.Loi("Không tìm thấy đơn hàng.");
+        if (don.Nguon != NguonDonHang.HanoiCheck || don.MaDonHnC is null)
+            return KetQuaThaoTac.Loi("Đơn nội bộ không đồng bộ HanoiCheck nên không cần khai nguồn hàng.");
+        if (don.TrangThai == TrangThaiDonHangBan.DaHuy)
+            return KetQuaThaoTac.Loi("Đơn đã huỷ.");
+        if (_db.TenantInfo?.Id is not { } tenantId)
+            return KetQuaThaoTac.Loi("Không xác định được cơ sở.");
+
+        var chot = don.Dong
+            .SelectMany(l => l.XuatLo.Select(x => new PhanBoLoRequest(l.Id, x.MaLo, x.SoLuong, x.MaNguyenLieu)))
+            .ToList();
+        if (chot.Count == 0)
+            return KetQuaThaoTac.Loi("Đơn chưa xuất kho nên chưa có nguồn hàng để khai.");
+
+        // Gửi lại người giao hiện tại: bỏ trống là HanoiCheck hiểu "bỏ người giao đã gán". Ảnh để null =
+        // không gửi khoá, HanoiCheck giữ nguyên ảnh đang có.
+        var ket = await _orderCommandClient.XuLyDonAsync(tenantId, don.MaDonHnC, new ProcessOrderRequest
+        {
+            MaNguoiGiao = don.MaNguoiGiao,
+            GhiChu = don.GhiChu,
+            ChiTiet = ChiTietXuLy(chot, don.Dong.ToDictionary(l => l.Id), don.MaKho)
+        }, ct);
+
+        if (ket.ChuaCauHinh)
+            return KetQuaThaoTac.Loi($"Chưa gửi được: {ket.ThongBao}");
+        if (!ket.ThanhCong)
+            return KetQuaThaoTac.Loi($"HanoiCheck từ chối khai lại nguồn hàng: {ket.ThongBao}");
+
+        return KetQuaThaoTac.Ok($"Đã khai lại nguồn hàng của đơn \"{don.MaDonHang}\" sang HanoiCheck "
+                                + $"({chot.Count} dòng phân bổ).");
+    }
 
     public async Task<KetQuaThaoTac> HoanTatGiaoAsync(int id, IReadOnlyList<AnhDauVao> anhGiao,
                                                       CancellationToken ct = default)

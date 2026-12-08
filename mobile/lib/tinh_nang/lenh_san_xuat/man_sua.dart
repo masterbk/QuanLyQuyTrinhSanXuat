@@ -481,7 +481,9 @@ class _ManSuaLenhState extends ConsumerState<ManSuaLenh> {
         contentPadding: EdgeInsets.zero,
         leading: Icon(n.du ? Icons.check_circle_outline : Icons.error_outline, color: mau),
         title: Text(n.tenNguyenLieu),
-        subtitle: Text('Cần ${soGon(n.can)} ${n.donViTinh ?? ''} · Tồn ${soGon(n.ton)}'),
+        subtitle: Text('Cần ${soGon(n.can)} ${n.donViTinh ?? ''} · Tồn còn hạn ${soGon(n.ton)}'
+            // Lô quá hạn không đưa vào sản xuất - nói rõ để khỏi tưởng tồn bị tính sai.
+            '${n.tonHetHan > 0 ? ' (bỏ qua ${soGon(n.tonHetHan)} đã hết hạn)' : ''}'),
         trailing: Text(n.du ? 'Đủ' : 'Thiếu', style: TextStyle(color: mau, fontWeight: FontWeight.w600)),
       );
     }).toList();

@@ -1,3 +1,4 @@
+using HCP.Domain;
 using HCP.Domain.Entities.Business;
 using HCP.Domain.Enums;
 using HCP.Infrastructure.HanoiCheck;
@@ -48,7 +49,8 @@ public class DonHangGiaoHangTests
         db.KhoGiaoDichs.Add(new KhoGiaoDich
         {
             MaSanPham = "BANH_MI", MaKho = "KHO01", MaLo = "LOTP_A", SoLuong = 20,
-            HanSuDung = new DateOnly(2026, 9, 30), Loai = LoaiGiaoDichKho.NhapThanhPham, ThoiGianUtc = DateTime.UtcNow
+            // Hạn dùng tương đối theo hôm nay: xuất kho chặn lô đã hết hạn.
+            HanSuDung = GioVietNam.HomNay.AddDays(20), Loai = LoaiGiaoDichKho.NhapThanhPham, ThoiGianUtc = DateTime.UtcNow
         });
         db.SaveChanges();
     }

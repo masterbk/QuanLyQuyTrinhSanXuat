@@ -242,7 +242,7 @@ public static class LenhSanXuatApi
                 .Select(d => (d.MaThanhPham, d.SoLuong)).ToList();
             var ds = await svc.TinhNguyenLieuCanAsync(dong, req.MaKho);
             return Results.Ok(ds.Select(x => new NguyenLieuCanDtoApi(
-                x.MaNguyenLieu, x.TenNguyenLieu, x.DonViTinh, x.Can, x.Ton, x.Du)).ToList());
+                x.MaNguyenLieu, x.TenNguyenLieu, x.DonViTinh, x.Can, x.Ton, x.Du, x.TonHetHan)).ToList());
         });
 
         MapDanhMuc(app);

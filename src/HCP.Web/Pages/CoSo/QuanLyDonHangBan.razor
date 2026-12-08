@@ -1,4 +1,5 @@
-@page "/app/don-hang-ban"
+﻿@page "/app/don-hang-ban"
+@using HCP.Domain
 @using HCP.Domain.Constants
 @using HCP.Domain.Entities.Business
 @using HCP.Domain.Enums
@@ -240,6 +241,16 @@ else
                                                      OnClick="@(() => MoSuaSoLuongAsync(context))">Sửa số lượng (điều chỉnh tồn kho)</MudMenuItem>
                                         <MudDivider />
                                     }
+                                    <MudMenuItem Icon="@Icons.Material.Filled.SwapHoriz"
+                                                 OnClick="@(() => MoDoiNguoiGiao(context))">Đổi người giao</MudMenuItem>
+                                    @if (context.Nguon == NguonDonHang.HanoiCheck && context.MaDonHnC is not null)
+                                    {
+                                        <MudMenuItem Icon="@Icons.Material.Filled.CloudSync"
+                                                     OnClick="@(() => KhaiLaiNguonHangAsync(context))">
+                                            Khai lại nguồn hàng sang HanoiCheck
+                                        </MudMenuItem>
+                                    }
+                                    <MudDivider />
                                     <MudMenuItem Icon="@Icons.Material.Filled.Undo" IconColor="Color.Error"
                                                  OnClick="@(() => MoHuy(context))">Huỷ đơn (trả hàng về kho)</MudMenuItem>
                                 }
@@ -397,13 +408,41 @@ else
     </DialogActions>
 </MudDialog>
 
+@* ==================== Đổi người giao ==================== *@
+<MudDialog @bind-Visible="_hienDoiNguoiGiao">
+    <TitleContent><MudText Typo="Typo.h6">Đổi người giao đơn @_donDoiNguoiGiao?.MaDonHang</MudText></TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-3">
+            Đơn đã xuất kho. Đổi người giao sẽ báo luôn sang HanoiCheck; nguồn hàng đã khai giữ nguyên.
+            @if (_donDoiNguoiGiao?.TrangThai == TrangThaiDonHangBan.ChoGiaoHang)
+            {
+                <text>Đơn đang chờ nhân viên tự nhận - chỉ định ở đây sẽ chuyển đơn sang "Đang giao".</text>
+            }
+        </MudText>
+        <MudSelect T="string" @bind-Value="_nguoiGiaoMoi" Label="Người giao" Variant="Variant.Outlined"
+                   Style="max-width:360px">
+            @foreach (var ns in _nguoiGiao)
+            {
+                <MudSelectItem T="string" Value="@ns.MaNhanSu">@ns.HoTen (@ns.MaNhanSu)</MudSelectItem>
+            }
+        </MudSelect>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _hienDoiNguoiGiao = false)">Thôi</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                   Disabled="@(_dangXuLy || string.IsNullOrWhiteSpace(_nguoiGiaoMoi))"
+                   OnClick="DoiNguoiGiaoAsync">Lưu</MudButton>
+    </DialogActions>
+</MudDialog>
+
 @* ==================== Xuất kho ==================== *@
 <MudDialog @bind-Visible="_hienXuat" Options="_dialogLon">
     <TitleContent><MudText Typo="Typo.h6">Xuất kho đơn @_donXuat?.MaDonHang</MudText></TitleContent>
     <DialogContent>
         <MudText Typo="Typo.body2" Class="mb-3">
-            Hệ thống đã gợi ý lô hết hạn trước. Sửa số lượng lấy từ từng lô nếu cần - mỗi dòng phải xuất đúng số lượng đặt.
-            Xác nhận sẽ trừ tồn kho và chuyển đơn sang "Đang giao".
+            Hệ thống gợi ý lô có hạn dùng gần nhất trước (FEFO). <b>Lô đã hết hạn không xuất bán được</b> - để cuối
+            danh sách, không điền sẵn và bị chặn khi lưu. Sửa số lượng lấy từ từng lô nếu cần - mỗi dòng phải xuất
+            đúng số lượng đặt. Xác nhận sẽ trừ tồn kho và chuyển đơn sang "Đang giao".
         </MudText>
         <MudSelect T="string" @bind-Value="_nguoiGiaoXuat" Label="Người giao" Variant="Variant.Outlined"
                    Clearable="true" Class="mb-3" Style="max-width:360px">
@@ -465,10 +504,26 @@ else
                             {
                                 <tr>
                                     <td>@lo.MaLo</td>
-                                    <td>@(lo.HanSuDung?.ToString("dd/MM/yyyy") ?? "—")</td>
+                                    <td>
+                                        @(lo.HanSuDung?.ToString("dd/MM/yyyy") ?? "—")
+                                        @if (LoHetHan(lo))
+                                        {
+                                            <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Filled"
+                                                     Class="ml-1">ĐÃ HẾT HẠN</MudChip>
+                                        }
+                                        else if (LoHetHanTruocNgayGiao(lo))
+                                        {
+                                            <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Filled"
+                                                     Class="ml-1">Hết hạn trước ngày giao</MudChip>
+                                        }
+                                    </td>
                                     <td style="text-align:right">@lo.Ton.ToString("0.###")</td>
-                                    <td><MudNumericField @bind-Value="lo.SoLuong" Min="0m" Max="lo.Ton" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                                         Format="0.###" Culture="@System.Globalization.CultureInfo.InvariantCulture" /></td>
+                                    <td>
+                                        @* Lô hết hạn: khoá hẳn ô nhập, server cũng chặn nên không đi vòng được. *@
+                                        <MudNumericField @bind-Value="lo.SoLuong" Min="0m" Max="@(LoHetHan(lo) ? 0m : lo.Ton)"
+                                                         Disabled="@LoHetHan(lo)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                         Format="0.###" Culture="@System.Globalization.CultureInfo.InvariantCulture" />
+                                    </td>
                                 </tr>
                             }
                         </tbody>
@@ -572,6 +627,13 @@ else
         public decimal Ton { get; init; }
         public decimal SoLuong { get; set; }
     }
+
+    /// <summary>Lô đã hết hạn tính tới hôm nay - không xuất bán được (server cũng chặn).</summary>
+    private static bool LoHetHan(OLo lo) => HanDung.DaHetHan(lo.HanSuDung, GioVietNam.HomNay);
+
+    /// <summary>Còn hạn hôm nay nhưng hết hạn trước ngày hẹn giao - chỉ cảnh báo, vẫn xuất được.</summary>
+    private bool LoHetHanTruocNgayGiao(OLo lo) =>
+        !LoHetHan(lo) && _donXuat?.NgayGiao is { } ngayGiao && HanDung.DaHetHan(lo.HanSuDung, ngayGiao);
 
     private sealed class ODongXuat
     {
@@ -919,6 +981,43 @@ else
     }
 
     // ---------- Huỷ / xoá ----------
+
+    private bool _hienDoiNguoiGiao;
+    private DonHangBan? _donDoiNguoiGiao;
+    private string? _nguoiGiaoMoi;
+
+    private void MoDoiNguoiGiao(DonHangBan don)
+    {
+        _donDoiNguoiGiao = don;
+        _nguoiGiaoMoi = don.MaNguoiGiao;
+        _hienDoiNguoiGiao = true;
+    }
+
+    private async Task DoiNguoiGiaoAsync()
+    {
+        if (_donDoiNguoiGiao is not { } don || string.IsNullOrWhiteSpace(_nguoiGiaoMoi)) return;
+        _hienDoiNguoiGiao = false;
+        await ChayAsync(() => DonHangService.DoiNguoiGiaoAsync(don.Id, _nguoiGiaoMoi!));
+    }
+
+    /// <summary>
+    /// Gửi lại nguồn hàng (lô + kho + số lượng) đang lưu trong hệ thống sang HanoiCheck - dùng khi phân bổ
+    /// trong hệ thống đã sửa mà HanoiCheck còn giữ bản cũ. Đặc tả chỉ cho khai nguồn hàng khi đơn còn "Chờ xác
+    /// nhận"/"Đang chuẩn bị", nên đơn đã "Đang giao" nhiều khả năng bị từ chối - nói trước để khỏi bất ngờ.
+    /// </summary>
+    private async Task KhaiLaiNguonHangAsync(DonHangBan don)
+    {
+        var lo = string.Join(", ", don.Dong.SelectMany(l => l.XuatLo).Select(x => x.MaLo).Distinct());
+        var dongY = await DialogService.ShowMessageBox(
+            "Khai lại nguồn hàng sang HanoiCheck",
+            $"Gửi lại nguồn hàng của đơn \"{don.MaDonHang}\" theo phân bổ đang lưu (kho {don.MaKho}, lô {lo}). "
+            + "Danh sách này THAY THẾ toàn bộ nguồn hàng đã khai trước đó trên HanoiCheck. "
+            + "Đơn đã \"Đang giao\" thì HanoiCheck có thể từ chối - khi đó phải liên hệ bộ phận hỗ trợ của họ.",
+            yesText: "Gửi", cancelText: "Thôi");
+        if (dongY != true) return;
+
+        await ChayAsync(() => DonHangService.KhaiLaiNguonHangAsync(don.Id));
+    }
 
     private void MoHuy(DonHangBan d)
     {

@@ -511,4 +511,126 @@ public class DonHangBanServiceHnCTests
         Assert.False(kq.ThanhCong, kq.ThongBao);
         Assert.Contains("không còn được gán vào kho", kq.ThongBao);
     }
+
+    // ===== Đổi người giao / khai lại nguồn hàng cho đơn đã xuất kho =====
+
+    /// <summary>Quản trị đổi người giao khi đơn ĐANG GIAO: báo sang HnC qua process, KHÔNG gửi chi_tiet nên
+    /// nguồn hàng đã khai giữ nguyên (đặc tả khoá phan_bo từ lúc "Đang giao").</summary>
+    [Fact]
+    public async Task Doi_Nguoi_Giao_Khi_Dang_Giao_Bao_Sang_HnC_Va_Khong_Dung_Toi_Nguon_Hang()
+    {
+        var id = Seed();
+        using (var db = MoDb())
+        {
+            db.Staff.Add(new Staff { MaNhanSu = "NS02", HoTen = "Người giao 2" });
+            db.SaveChanges();
+        }
+
+        var fake = new FakeHanoiCheckOrderCommandClient
+        {
+            XuLyDon = (_, _) => OrderCommandResult.Ok(),
+            DoiTrangThai = (_, _) => OrderCommandResult.Ok()
+        };
+        using (var db = MoDb())
+            Assert.True((await Svc(db, fake).XuatKhoAsync(id, null, "NS01")).ThanhCong);   // -> Đang giao
+
+        using (var db = MoDb())
+        {
+            var kq = await Svc(db, fake).DoiNguoiGiaoAsync(id, "NS02");
+            Assert.True(kq.ThanhCong, kq.ThongBao);
+            Assert.Contains("Người giao 2", kq.ThongBao);
+        }
+
+        // chi_tiet rỗng -> client bỏ hẳn khoá khi gửi, nên nguồn hàng đã khai bên HnC không bị đụng tới.
+        Assert.Empty(fake.XuLyDonCuoi!.ChiTiet);
+        Assert.Equal("NS02", fake.XuLyDonCuoi!.MaNguoiGiao);
+
+        using var db2 = MoDb();
+        var don = await db2.DonHangBans.SingleAsync(d => d.Id == id);
+        Assert.Equal("NS02", don.MaNguoiGiao);
+        Assert.Equal(TrangThaiDonHangBan.DangGiao, don.TrangThai);
+    }
+
+    /// <summary>Đơn "Chờ giao hàng" (xuất kho chưa có người giao): chỉ định người giao thì đẩy nốt DANG_GIAO.</summary>
+    [Fact]
+    public async Task Chi_Dinh_Nguoi_Giao_Cho_Don_Cho_Giao_Hang_Thi_Chuyen_Dang_Giao()
+    {
+        var id = Seed();
+        var trangThaiDaDay = new List<string>();
+        var fake = new FakeHanoiCheckOrderCommandClient
+        {
+            XuLyDon = (_, _) => OrderCommandResult.Ok(),
+            DoiTrangThai = (_, tt) => { trangThaiDaDay.Add(tt); return OrderCommandResult.Ok(); }
+        };
+        using (var db = MoDb())
+            Assert.True((await Svc(db, fake).XuatKhoAsync(id, null, null)).ThanhCong);   // -> Chờ giao hàng
+
+        using (var db = MoDb())
+            Assert.True((await Svc(db, fake).DoiNguoiGiaoAsync(id, "NS01")).ThanhCong);
+
+        Assert.Equal(new[] { "DANG_GIAO" }, trangThaiDaDay);
+
+        using var db2 = MoDb();
+        var don = await db2.DonHangBans.SingleAsync(d => d.Id == id);
+        Assert.Equal((TrangThaiDonHangBan.DangGiao, "NS01", "DANG_GIAO"),
+                     (don.TrangThai, don.MaNguoiGiao, don.TrangThaiHnC));
+    }
+
+    /// <summary>HnC từ chối thì KHÔNG đổi gì trong hệ thống - bấm lại được.</summary>
+    [Fact]
+    public async Task Doi_Nguoi_Giao_Loi_HnC_Thi_Giu_Nguyen_Nguoi_Giao_Cu()
+    {
+        var id = Seed();
+        using (var db = MoDb())
+        {
+            db.Staff.Add(new Staff { MaNhanSu = "NS02", HoTen = "Người giao 2" });
+            db.SaveChanges();
+        }
+
+        var fake = new FakeHanoiCheckOrderCommandClient
+        {
+            XuLyDon = (_, _) => OrderCommandResult.Ok(),
+            DoiTrangThai = (_, _) => OrderCommandResult.Ok()
+        };
+        using (var db = MoDb())
+            Assert.True((await Svc(db, fake).XuatKhoAsync(id, null, "NS01")).ThanhCong);
+
+        fake.XuLyDon = (_, _) => OrderCommandResult.Loi("HnC từ chối");
+        using (var db = MoDb())
+        {
+            var kq = await Svc(db, fake).DoiNguoiGiaoAsync(id, "NS02");
+            Assert.False(kq.ThanhCong);
+            Assert.Contains("HnC từ chối", kq.ThongBao);
+        }
+
+        using var db2 = MoDb();
+        Assert.Equal("NS01", (await db2.DonHangBans.SingleAsync(d => d.Id == id)).MaNguoiGiao);
+    }
+
+    /// <summary>Khai lại nguồn hàng gửi đúng phân bổ đang lưu, kèm người giao hiện tại (gửi null là HnC bỏ người giao).</summary>
+    [Fact]
+    public async Task Khai_Lai_Nguon_Hang_Gui_Dung_Phan_Bo_Dang_Luu()
+    {
+        var id = Seed();
+        var fake = new FakeHanoiCheckOrderCommandClient
+        {
+            XuLyDon = (_, _) => OrderCommandResult.Ok(),
+            DoiTrangThai = (_, _) => OrderCommandResult.Ok()
+        };
+        using (var db = MoDb())
+            Assert.True((await Svc(db, fake).XuatKhoAsync(id, null, "NS01")).ThanhCong);
+
+        using (var db = MoDb())
+        {
+            var kq = await Svc(db, fake).KhaiLaiNguonHangAsync(id);
+            Assert.True(kq.ThanhCong, kq.ThongBao);
+        }
+
+        Assert.Equal("NS01", fake.XuLyDonCuoi!.MaNguoiGiao);
+        var chiTiet = fake.XuLyDonCuoi!.ChiTiet;
+        Assert.Equal(2, chiTiet.Count);                                  // 2 dòng trace_code
+        Assert.All(chiTiet, l => Assert.Equal("KHO01", l.PhanBo.Single().MaKho));
+        Assert.All(chiTiet, l => Assert.Equal("LO1", l.PhanBo.Single().MaLo));
+        Assert.Equal(7m, chiTiet.Sum(l => l.PhanBo.Sum(p => p.SoLuong)));  // 4 + 3
+    }
 }
