@@ -907,6 +907,8 @@ namespace HCP.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_DonHangBan_MaDonHang");
 
+                    b.HasIndex("TenantId", "CreatedAtUtc");
+
                     b.ToTable("DonHangBan", (string)null);
 
                     b.HasAnnotation("Finbuckle:MultiTenant", true);

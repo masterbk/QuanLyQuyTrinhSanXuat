@@ -53,20 +53,20 @@ else
     }
 
     <div class="d-flex flex-wrap gap-2 align-center mb-3">
-        <MudSelect T="TrangThaiDonHangBan?" Value="_loc" ValueChanged="@(v => _loc = v)" Label="Lọc trạng thái"
+        <MudSelect T="TrangThaiDonHangBan?" Value="_loc" ValueChanged="LocTrangThai" Label="Lọc trạng thái"
                    Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:200px">
             @foreach (var t in Enum.GetValues<TrangThaiDonHangBan>())
             {
                 <MudSelectItem T="TrangThaiDonHangBan?" Value="@t">@TenTrangThai(t)</MudSelectItem>
             }
         </MudSelect>
-        <MudDatePicker @bind-Date="_locTuNgay" Label="Hẹn giao từ ngày" Variant="Variant.Outlined" Margin="Margin.Dense"
+        <MudDatePicker Date="_locTuNgay" DateChanged="LocTuNgay" Label="Hẹn giao từ ngày" Variant="Variant.Outlined" Margin="Margin.Dense"
                        DateFormat="dd/MM/yyyy" Editable="true" Mask="@(new DateMask("dd/MM/yyyy"))" Clearable="true"
                        Style="min-width:180px" />
-        <MudDatePicker @bind-Date="_locDenNgay" Label="đến ngày" Variant="Variant.Outlined" Margin="Margin.Dense"
+        <MudDatePicker Date="_locDenNgay" DateChanged="LocDenNgay" Label="đến ngày" Variant="Variant.Outlined" Margin="Margin.Dense"
                        DateFormat="dd/MM/yyyy" Editable="true" Mask="@(new DateMask("dd/MM/yyyy"))" Clearable="true"
                        Style="min-width:180px" />
-        <MudSelect T="string" Value="_locMaKhachHang" ValueChanged="@(v => _locMaKhachHang = v)" Label="Khách hàng"
+        <MudSelect T="string" Value="_locMaKhachHang" ValueChanged="LocKhach" Label="Khách hàng"
                    Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:200px">
             @foreach (var kh in _khachHang)
             {
@@ -102,13 +102,8 @@ else
         </div>
     }
 
-    @if (DanhSachLoc.Count == 0)
-    {
-        <MudAlert Severity="Severity.Info">Chưa có đơn hàng nào.</MudAlert>
-    }
-    else
-    {
-        <MudTable Items="DanhSachLoc" Hover="true" Dense="true" Elevation="1">
+    <MudTable @ref="_table" ServerData="LoadServerData" Hover="true" Dense="true" Elevation="1">
+        <NoRecordsContent><MudAlert Severity="Severity.Info">Chưa có đơn hàng nào.</MudAlert></NoRecordsContent>
             <HeaderContent>
                 @if (_coQuyenNhapLieu)
                 {
@@ -129,8 +124,8 @@ else
                     <MudTd>
                         @if (CoTheTaoLenh(context))
                         {
-                            <MudCheckBox T="bool" Value="_chon.Contains(context.Id)" Dense="true"
-                                         ValueChanged="@(v => ChonDon(context.Id, v))" />
+                            <MudCheckBox T="bool" Value="_chon.ContainsKey(context.Id)" Dense="true"
+                                         ValueChanged="@(v => ChonDon(context, v))" />
                         }
                     </MudTd>
                 }
@@ -309,8 +304,7 @@ else
             <PagerContent>
                 <MudTablePager RowsPerPageString="Số dòng mỗi trang:" />
             </PagerContent>
-        </MudTable>
-    }
+    </MudTable>
 }
 
 @* ==================== Tạo / sửa ==================== *@
@@ -648,7 +642,7 @@ else
         public List<OLo> Lo { get; init; } = new();
     }
 
-    private List<DonHangBan> _danhSach = new();
+    private MudTable<DonHangBan>? _table;
     private List<KhachHang> _khachHang = new();
     private List<Product> _thanhPham = new();
     private List<Dish> _monAn = new();
@@ -671,7 +665,7 @@ else
     // Chọn đơn để gộp thành lệnh sản xuất (chỉ nhân viên nhập liệu).
     [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
     private bool _coQuyenNhapLieu;
-    private readonly HashSet<int> _chon = new();
+    private readonly Dictionary<int, DonHangBan> _chon = new();
 
     private bool _hienForm;
     private DonHangBan _input = new();
@@ -709,12 +703,26 @@ else
     private readonly DialogOptions _dialogLon = new() { MaxWidth = MaxWidth.Large, FullWidth = true };
     private readonly DialogOptions _dialogNho = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
 
-    private List<DonHangBan> DanhSachLoc => _danhSach
-        .Where(d => _loc is null || d.TrangThai == _loc)
-        .Where(d => _locTuNgay is null || (d.NgayGiao is { } ng && ng >= DateOnly.FromDateTime(_locTuNgay.Value)))
-        .Where(d => _locDenNgay is null || (d.NgayGiao is { } ng && ng <= DateOnly.FromDateTime(_locDenNgay.Value)))
-        .Where(d => _locMaKhachHang is null || d.MaKhachHang == _locMaKhachHang)
-        .ToList();
+    /// <summary>Nạp 1 trang đơn từ server (phân trang + lọc đẩy xuống DB) - không kéo toàn bộ đơn về bộ nhớ nữa.</summary>
+    private async Task<TableData<DonHangBan>> LoadServerData(TableState state, System.Threading.CancellationToken token)
+    {
+        var tu = _locTuNgay is { } t ? DateOnly.FromDateTime(t) : (DateOnly?)null;
+        var den = _locDenNgay is { } d ? DateOnly.FromDateTime(d) : (DateOnly?)null;
+        var (trang, tongSo) = await DonHangService.LayTrangAsync(
+            _loc, false, null, tu, den, _locMaKhachHang, state.Page + 1, state.PageSize, token);
+        return new TableData<DonHangBan> { Items = trang, TotalItems = tongSo };
+    }
+
+    /// <summary>Tải lại trang hiện tại của bảng (sau thao tác hoặc đổi bộ lọc).</summary>
+    private async Task TaiLaiBang()
+    {
+        if (_table is not null) await _table.ReloadServerData();
+    }
+
+    private Task LocTrangThai(TrangThaiDonHangBan? v) { _loc = v; return TaiLaiBang(); }
+    private Task LocTuNgay(DateTime? v) { _locTuNgay = v; return TaiLaiBang(); }
+    private Task LocDenNgay(DateTime? v) { _locDenNgay = v; return TaiLaiBang(); }
+    private Task LocKhach(string? v) { _locMaKhachHang = v; return TaiLaiBang(); }
 
     protected override async Task OnInitializedAsync()
     {
@@ -723,22 +731,22 @@ else
             var user = (await AuthState).User;
             _coQuyenNhapLieu = user.IsInRole(AppRoles.TenantAdmin) || user.IsInRole(AppRoles.TenantStaff);
         }
-        await TaiAsync();
+        await TaiDanhMucAsync();
     }
 
     /// <summary>Đơn có thể gộp vào lệnh sản xuất: chưa xuất kho (chưa gán lô) và chưa huỷ.</summary>
     private static bool CoTheTaoLenh(DonHangBan d) =>
         d.TrangThai != TrangThaiDonHangBan.DaHuy && d.Dong.All(l => l.XuatLo.Count == 0);
 
-    private void ChonDon(int id, bool chon)
+    private void ChonDon(DonHangBan d, bool chon)
     {
-        if (chon) _chon.Add(id); else _chon.Remove(id);
+        if (chon) _chon[d.Id] = d; else _chon.Remove(d.Id);
     }
 
     /// <summary>Gộp sản phẩm + số lượng của các đơn đã chọn rồi mở dialog tạo lệnh sản xuất điền sẵn.</summary>
     private async Task MoTaoLenhAsync()
     {
-        var dsChon = _danhSach.Where(d => _chon.Contains(d.Id) && CoTheTaoLenh(d)).ToList();
+        var dsChon = _chon.Values.Where(CoTheTaoLenh).ToList();
         var tong = dsChon.SelectMany(d => d.Dong)
             // Dòng suất ăn (món ăn) không sản xuất qua lệnh SX - bếp xuất thẳng nguyên liệu lúc xuất kho.
             .Where(l => !l.LaMonAn && !string.IsNullOrWhiteSpace(l.MaThanhPham) && l.SoLuong > 0)
@@ -759,11 +767,11 @@ else
         if (kq is { Canceled: false })
         {
             _chon.Clear();
-            await TaiAsync();
+            await TaiLaiBang();
         }
     }
 
-    private IEnumerable<DonHangBan> DonChon() => _danhSach.Where(d => _chon.Contains(d.Id) && CoTheTaoLenh(d));
+    private IEnumerable<DonHangBan> DonChon() => _chon.Values.Where(CoTheTaoLenh);
 
     /// <summary>Đơn đã chọn có dòng thực phẩm (thành phẩm) để tạo lệnh sản xuất.</summary>
     private bool CoDongThucPham => DonChon().SelectMany(d => d.Dong)
@@ -783,13 +791,13 @@ else
         var thamSo = new DialogParameters<TaoLenhNhapNguyenLieuDialog> { { x => x.NguyenLieu, nl } };
         var dialog = await DialogService.ShowAsync<TaoLenhNhapNguyenLieuDialog>("Tạo lệnh nhập nguyên liệu", thamSo, _dialogLon);
         var kq = await dialog.Result;
-        if (kq is { Canceled: false }) { _chon.Clear(); await TaiAsync(); }
+        if (kq is { Canceled: false }) { _chon.Clear(); await TaiLaiBang(); }
     }
 
-    private async Task TaiAsync()
+    /// <summary>Tải danh mục dùng chung (khách, kho, thành phẩm, nhân sự, món ăn) 1 lần - KHÔNG kéo đơn (đơn do bảng phân trang server tự nạp).</summary>
+    private async Task TaiDanhMucAsync()
     {
         _dangTai = true;
-        _danhSach = (await DonHangService.LayTatCaAsync()).ToList();
         _khachHang = (await KhachHangService.LayTatCaAsync()).ToList();
         _kho = (await KhoDanhMucService.LayTatCaAsync()).ToList();
         var sp = await ThucPhamService.LayTatCaAsync();
@@ -956,7 +964,7 @@ else
         var kq = await DonHangService.HoanTatGiaoAsync(_donGiao.Id, anh);
         _dangXuLy = false;
         Snackbar.Add(kq.ThongBao, kq.ThanhCong ? Severity.Success : Severity.Error);
-        if (kq.ThanhCong) { _hienGiao = false; await TaiAsync(); }
+        if (kq.ThanhCong) { _hienGiao = false; await TaiLaiBang(); }
     }
 
     private async Task ChonAnhTongQuanAsync(IReadOnlyList<IBrowserFile> files)
@@ -1068,6 +1076,6 @@ else
         Snackbar.Add(kq.ThongBao, kq.ThanhCong ? Severity.Success : Severity.Error);
         if (!kq.ThanhCong) return;
         khiThanhCong?.Invoke();
-        await TaiAsync();
+        await TaiLaiBang();
     }
 }

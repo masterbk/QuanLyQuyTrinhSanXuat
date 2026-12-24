@@ -421,6 +421,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>, IMultiTenantDbCo
         donBan.HasIndex(d => d.MaDonHang).IsUnique();
         donBan.HasIndex(d => d.MaKhachHang);
         donBan.HasIndex(d => d.MaDonHnC);
+        // Danh sách đơn phân trang: lọc theo tenant + sắp theo ngày tạo (CreatedAtUtc giảm dần) -> index này
+        // cho SQL lấy trang đầu không phải sắp cả bảng (tránh chậm/timeout khi đơn nhiều).
+        donBan.HasIndex(d => new { d.TenantId, d.CreatedAtUtc });
         donBan.IsMultiTenant().AdjustUniqueIndexes();
 
         var donBanDong = builder.Entity<DonHangBanDong>();
