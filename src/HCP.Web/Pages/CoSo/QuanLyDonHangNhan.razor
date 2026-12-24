@@ -26,28 +26,18 @@
 }
 else
 {
-    @if (_danhSach.Count > 0)
-    {
-        <div class="d-flex flex-wrap gap-2 align-center mb-3">
-            <MudDatePicker @bind-Date="_locTuNgay" Label="Ngày giao từ ngày" Variant="Variant.Outlined" Margin="Margin.Dense"
-                           DateFormat="dd/MM/yyyy" Editable="true" Mask="@(new DateMask("dd/MM/yyyy"))" Clearable="true"
-                           Style="min-width:180px" />
-            <MudDatePicker @bind-Date="_locDenNgay" Label="đến ngày" Variant="Variant.Outlined" Margin="Margin.Dense"
-                           DateFormat="dd/MM/yyyy" Editable="true" Mask="@(new DateMask("dd/MM/yyyy"))" Clearable="true"
-                           Style="min-width:180px" />
-        </div>
-    }
-    @if (DanhSachLoc.Count == 0)
-    {
-        <MudAlert Severity="Severity.Info">
-            @(_danhSach.Count == 0
-                ? "Chưa có đơn hàng nào. Bấm \"Đồng bộ ngay\" để kéo về (cần đã cấu hình kết nối HanoiCheck)."
-                : "Không có đơn hàng nào khớp bộ lọc ngày giao.")
-        </MudAlert>
-    }
-    else
-    {
-    <MudTable Items="DanhSachLoc" Hover="true" Elevation="1" Dense="true">
+    <div class="d-flex flex-wrap gap-2 align-center mb-3">
+        <MudDatePicker Date="_locTuNgay" DateChanged="LocTuNgay" Label="Ngày giao từ ngày" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       DateFormat="dd/MM/yyyy" Editable="true" Mask="@(new DateMask("dd/MM/yyyy"))" Clearable="true"
+                       Style="min-width:180px" />
+        <MudDatePicker Date="_locDenNgay" DateChanged="LocDenNgay" Label="đến ngày" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       DateFormat="dd/MM/yyyy" Editable="true" Mask="@(new DateMask("dd/MM/yyyy"))" Clearable="true"
+                       Style="min-width:180px" />
+    </div>
+    <MudTable @ref="_table" ServerData="LoadServerData" Hover="true" Elevation="1" Dense="true">
+        <NoRecordsContent>
+            <MudAlert Severity="Severity.Info">Không có đơn hàng nào (hoặc không khớp bộ lọc ngày giao). Bấm "Đồng bộ ngay" để kéo về.</MudAlert>
+        </NoRecordsContent>
         <HeaderContent>
             <MudTh Style="width:56px">STT</MudTh>
             <MudTh>Mã đơn</MudTh>
@@ -59,7 +49,7 @@ else
             <MudTh Style="width:60px"></MudTh>
         </HeaderContent>
         <RowTemplate>
-            <MudTd DataLabel="STT">@(_danhSach.IndexOf(context)+1)</MudTd>
+            <MudTd DataLabel="STT">@(_trangHienTai.IndexOf(context)+1)</MudTd>
             <MudTd DataLabel="Mã đơn"><b>@context.MaDonHang</b></MudTd>
             <MudTd DataLabel="Trường học">@(context.TenTruong ?? "-")</MudTd>
             <MudTd DataLabel="Trạng thái">
@@ -92,8 +82,10 @@ else
                 </MudTooltip>
             </MudTd>
         </RowTemplate>
+        <PagerContent>
+            <MudTablePager RowsPerPageString="Số dòng mỗi trang:" />
+        </PagerContent>
     </MudTable>
-    }
 }
 
 <MudDialog @bind-Visible="_hienChiTiet" Options="_dialogOptions">
@@ -201,17 +193,26 @@ else
 </MudDialog>
 
 @code {
-    private List<HCP.Domain.Entities.Business.DonHangNhan> _danhSach = new();
+    private MudTable<HCP.Domain.Entities.Business.DonHangNhan>? _table;
+    private List<HCP.Domain.Entities.Business.DonHangNhan> _trangHienTai = new();
     private bool _dangTai = true;
     private bool _dangDongBo;
 
     private DateTime? _locTuNgay;
     private DateTime? _locDenNgay;
 
-    private List<HCP.Domain.Entities.Business.DonHangNhan> DanhSachLoc => _danhSach
-        .Where(d => _locTuNgay is null || (d.NgayGiao is { } ng && ng >= DateOnly.FromDateTime(_locTuNgay.Value)))
-        .Where(d => _locDenNgay is null || (d.NgayGiao is { } ng && ng <= DateOnly.FromDateTime(_locDenNgay.Value)))
-        .ToList();
+    private async Task<TableData<HCP.Domain.Entities.Business.DonHangNhan>> LoadServerData(TableState state, System.Threading.CancellationToken token)
+    {
+        var tu = _locTuNgay is { } t ? DateOnly.FromDateTime(t) : (DateOnly?)null;
+        var den = _locDenNgay is { } d ? DateOnly.FromDateTime(d) : (DateOnly?)null;
+        var (trang, tongSo) = await DonHangNhanService.LayTrangAsync(tu, den, state.Page + 1, state.PageSize, token);
+        _trangHienTai = trang.ToList();
+        return new TableData<HCP.Domain.Entities.Business.DonHangNhan> { Items = _trangHienTai, TotalItems = tongSo };
+    }
+
+    private async Task TaiLaiBang() { if (_table is not null) await _table.ReloadServerData(); }
+    private Task LocTuNgay(DateTime? v) { _locTuNgay = v; return TaiLaiBang(); }
+    private Task LocDenNgay(DateTime? v) { _locDenNgay = v; return TaiLaiBang(); }
 
     private bool _hienChiTiet;
     private HCP.Domain.Entities.Business.DonHangNhan? _chon;
@@ -223,14 +224,7 @@ else
         _hienChiTiet = true;
     }
 
-    protected override async Task OnInitializedAsync() => await TaiAsync();
-
-    private async Task TaiAsync()
-    {
-        _dangTai = true;
-        _danhSach = (await DonHangNhanService.LayTatCaAsync()).ToList();
-        _dangTai = false;
-    }
+    protected override void OnInitialized() => _dangTai = false;
 
     private async Task DongBoNgayAsync()
     {
@@ -245,7 +239,7 @@ else
         else
             Snackbar.Add($"Đã đồng bộ {kq.SoDon} đơn hàng từ HanoiCheck.", Severity.Success);
 
-        if (kq.ThanhCong) await TaiAsync();
+        if (kq.ThanhCong) await TaiLaiBang();
     }
 
     // Các mã trạng thái đơn theo đặc tả HnC.

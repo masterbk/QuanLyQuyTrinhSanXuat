@@ -33,6 +33,24 @@ public sealed class DonHangNhanService : IDonHangNhanService
             .ToListAsync(ct);
     }
 
+    public async Task<(IReadOnlyList<DonHangNhanEntity> Trang, int TongSo)> LayTrangAsync(
+        DateOnly? ngayGiaoTu, DateOnly? ngayGiaoDen, int trang, int soDong, CancellationToken ct = default)
+    {
+        var tenantId = TenantId;
+        var query = _db.DonHangNhans.AsNoTracking().Where(d => d.TenantId == tenantId);
+        if (ngayGiaoTu is { } tu) query = query.Where(d => d.NgayGiao != null && d.NgayGiao >= tu);
+        if (ngayGiaoDen is { } den) query = query.Where(d => d.NgayGiao != null && d.NgayGiao <= den);
+        var tongSo = await query.CountAsync(ct);
+        var (t, n) = (Math.Max(1, trang), Math.Clamp(soDong, 1, 100));
+        var trangDl = await query
+            .OrderByDescending(d => d.NgayGiao).ThenByDescending(d => d.LanDongBoUtc)
+            .Skip((t - 1) * n).Take(n)
+            .Include(d => d.Dong).ThenInclude(l => l.PhanBo)
+            .AsSplitQuery()
+            .ToListAsync(ct);
+        return (trangDl, tongSo);
+    }
+
     public async Task<KetQuaDongBoDon> DongBoNgayAsync(CancellationToken ct = default)
     {
         var tenantId = TenantId;

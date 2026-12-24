@@ -1176,6 +1176,8 @@ namespace HCP.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId", "MaDonHang")
                         .IsUnique();
 
+                    b.HasIndex("TenantId", "NgayGiao");
+
                     b.ToTable("DonHangNhan", (string)null);
                 });
 
@@ -3104,6 +3106,8 @@ namespace HCP.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("Status", "NextRetryAtUtc");
+
+                    b.HasIndex("TenantId", "CreatedAtUtc");
 
                     b.HasIndex("TenantId", "EntityType", "EntityKey");
 

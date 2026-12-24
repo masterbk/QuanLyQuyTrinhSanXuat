@@ -164,6 +164,8 @@ public class DashboardCoSoServiceTests
     {
         public Task<IReadOnlyList<SyncOutboxItem>> LayDanhSachAsync(SyncOutboxStatus? loc = null, int gioiHan = 200, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<SyncOutboxItem>>(Array.Empty<SyncOutboxItem>());
+        public Task<(IReadOnlyList<SyncOutboxItem> Trang, int TongSo)> LayTrangAsync(SyncOutboxStatus? loc, int trang, int soDong, CancellationToken ct = default)
+            => Task.FromResult(((IReadOnlyList<SyncOutboxItem>)Array.Empty<SyncOutboxItem>(), 0));
         public Task<IReadOnlyDictionary<SyncOutboxStatus, int>> DemTheoTrangThaiAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyDictionary<SyncOutboxStatus, int>>(new Dictionary<SyncOutboxStatus, int>());
         public Task<KetQuaThaoTac> GuiLaiAsync(long id, CancellationToken ct = default)

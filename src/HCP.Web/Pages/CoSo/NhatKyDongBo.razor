@@ -21,7 +21,7 @@
         </MudText>
     </div>
     <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh"
-               OnClick="TaiLaiAsync">Làm mới</MudButton>
+               OnClick="TaiLaiBang">Làm mới</MudButton>
 </div>
 
 @if (_dangTai)
@@ -50,17 +50,14 @@ else
         }
     </div>
 
-    @if (_danhSach.Count == 0)
-    {
-        <MudAlert Severity="Severity.Info">
-            @(_loc is null
-                ? "Chưa có bản ghi đồng bộ nào. Khi bạn thêm/sửa dữ liệu danh mục, bản ghi sẽ xuất hiện ở đây."
-                : "Không có bản ghi nào ở trạng thái đã chọn.")
-        </MudAlert>
-    }
-    else
-    {
-        <MudTable Items="_danhSach" Hover="true" Elevation="1" Dense="true">
+    <MudTable @ref="_table" ServerData="LoadServerData" Hover="true" Elevation="1" Dense="true">
+        <NoRecordsContent>
+            <MudAlert Severity="Severity.Info">
+                @(_loc is null
+                    ? "Chưa có bản ghi đồng bộ nào. Khi bạn thêm/sửa dữ liệu danh mục, bản ghi sẽ xuất hiện ở đây."
+                    : "Không có bản ghi nào ở trạng thái đã chọn.")
+            </MudAlert>
+        </NoRecordsContent>
             <HeaderContent>
                 <MudTh Style="width:56px">STT</MudTh>
                 <MudTh>Thời gian</MudTh>
@@ -72,7 +69,7 @@ else
                 <MudTh Style="width:170px"></MudTh>
             </HeaderContent>
             <RowTemplate>
-                <MudTd DataLabel="STT">@(_danhSach.IndexOf(context)+1)</MudTd>
+                <MudTd DataLabel="STT">@(_trangHienTai.IndexOf(context)+1)</MudTd>
                 <MudTd DataLabel="Thời gian">@GioVietNam.TuUtc(context.CreatedAtUtc).ToString("dd/MM/yyyy HH:mm")</MudTd>
                 <MudTd DataLabel="Loại">@TenLoai(context.EntityType)</MudTd>
                 <MudTd DataLabel="Khoá"><b>@context.EntityKey</b></MudTd>
@@ -112,12 +109,15 @@ else
                     }
                 </MudTd>
             </RowTemplate>
-        </MudTable>
-    }
+            <PagerContent>
+                <MudTablePager RowsPerPageString="Số dòng mỗi trang:" />
+            </PagerContent>
+    </MudTable>
 }
 
 @code {
-    private List<SyncOutboxItem> _danhSach = new();
+    private MudTable<SyncOutboxItem>? _table;
+    private List<SyncOutboxItem> _trangHienTai = new();
     private IReadOnlyDictionary<SyncOutboxStatus, int> _thongKe =
         new Dictionary<SyncOutboxStatus, int>();
     private SyncOutboxStatus? _loc;
@@ -133,27 +133,37 @@ else
         SyncOutboxStatus.Success
     };
 
-    protected override async Task OnInitializedAsync() => await TaiLaiAsync();
-
-    private async Task TaiLaiAsync()
+    protected override async Task OnInitializedAsync()
     {
-        _dangTai = true;
         _thongKe = await NhatKyService.DemTheoTrangThaiAsync();
-        _danhSach = (await NhatKyService.LayDanhSachAsync(_loc)).ToList();
         _dangTai = false;
+    }
+
+    private async Task<TableData<SyncOutboxItem>> LoadServerData(TableState state, System.Threading.CancellationToken token)
+    {
+        var (trang, tongSo) = await NhatKyService.LayTrangAsync(_loc, state.Page + 1, state.PageSize, token);
+        _trangHienTai = trang.ToList();
+        return new TableData<SyncOutboxItem> { Items = _trangHienTai, TotalItems = tongSo };
+    }
+
+    /// <summary>Tải lại thống kê + trang hiện tại (sau khi gửi lại một bản ghi).</summary>
+    private async Task TaiLaiBang()
+    {
+        _thongKe = await NhatKyService.DemTheoTrangThaiAsync();
+        if (_table is not null) await _table.ReloadServerData();
     }
 
     private async Task LocTheo(SyncOutboxStatus? tt)
     {
         _loc = _loc == tt ? null : tt;
-        await TaiLaiAsync();
+        if (_table is not null) await _table.ReloadServerData();
     }
 
     private async Task GuiLaiAsync(SyncOutboxItem item)
     {
         var ketQua = await NhatKyService.GuiLaiAsync(item.Id);
         Snackbar.Add(ketQua.ThongBao, ketQua.ThanhCong ? Severity.Success : Severity.Error);
-        if (ketQua.ThanhCong) await TaiLaiAsync();
+        if (ketQua.ThanhCong) await TaiLaiBang();
     }
 
     private async Task XemChiTietAsync(SyncOutboxItem item)

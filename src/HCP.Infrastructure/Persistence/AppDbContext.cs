@@ -176,6 +176,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>, IMultiTenantDbCo
             // Job nền quét theo (Status, NextRetryAt) rồi gom theo TenantId.
             b.HasIndex(o => new { o.Status, o.NextRetryAtUtc });
             b.HasIndex(o => new { o.TenantId, o.EntityType, o.EntityKey });
+            // Màn Nhật ký đồng bộ phân trang: lọc tenant + sắp theo ngày tạo giảm dần.
+            b.HasIndex(o => new { o.TenantId, o.CreatedAtUtc });
         });
 
         builder.Entity<SystemLogEntry>(b =>
@@ -635,6 +637,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>, IMultiTenantDbCo
         dhNhan.HasMany(d => d.Dong).WithOne(l => l.DonHangNhan!)
               .HasForeignKey(l => l.DonHangNhanId).OnDelete(DeleteBehavior.Cascade);
         dhNhan.HasIndex(d => new { d.TenantId, d.MaDonHang }).IsUnique();
+        // Màn Đơn hàng từ trường phân trang: lọc tenant + sắp theo ngày giao giảm dần.
+        dhNhan.HasIndex(d => new { d.TenantId, d.NgayGiao });
 
         var dhNhanDong = builder.Entity<DonHangNhanDong>();
         dhNhanDong.ToTable("DonHangNhanDong");

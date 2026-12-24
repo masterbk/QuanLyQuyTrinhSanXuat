@@ -46,14 +46,14 @@
     <MudSpacer />
     <MudTooltip Text="@($"Mỗi phiếu một file PDF, nén chung một file .zip (tối đa {HCP.Web.Api.PhieuPdfApi.ToiDaXuatZip} phiếu)")">
         <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.FolderZip"
-                   Disabled="@(_dangTai || _phieu.Count == 0 || _phieu.Count > HCP.Web.Api.PhieuPdfApi.ToiDaXuatZip)"
-                   Href="@XuatZipUrl" Target="_blank">Xuất PDF (.zip) – @_phieu.Count phiếu</MudButton>
+                   Disabled="@(_dangTai || _tongPhieu == 0 || _tongPhieu > HCP.Web.Api.PhieuPdfApi.ToiDaXuatZip)"
+                   Href="@XuatZipUrl" Target="_blank">Xuất PDF (.zip) – @_tongPhieu phiếu</MudButton>
     </MudTooltip>
 </div>
-@if (_phieu.Count > HCP.Web.Api.PhieuPdfApi.ToiDaXuatZip)
+@if (_tongPhieu > HCP.Web.Api.PhieuPdfApi.ToiDaXuatZip)
 {
     <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
-        Có @_phieu.Count phiếu - thu hẹp khoảng ngày hoặc chọn biểu mẫu (tối đa @HCP.Web.Api.PhieuPdfApi.ToiDaXuatZip phiếu mỗi lần xuất).
+        Có @_tongPhieu phiếu - thu hẹp khoảng ngày hoặc chọn biểu mẫu (tối đa @HCP.Web.Api.PhieuPdfApi.ToiDaXuatZip phiếu mỗi lần xuất).
     </MudAlert>
 }
 
@@ -85,13 +85,10 @@
 {
     <MudProgressLinear Indeterminate="true" />
 }
-else if (_phieu.Count == 0)
-{
-    <MudAlert Severity="Severity.Info">Chưa có phiếu nào khớp bộ lọc.</MudAlert>
-}
 else
 {
-    <MudTable Items="_phieu" Hover="true" Dense="true" Elevation="1">
+    <MudTable @ref="_table" ServerData="LoadServerData" Hover="true" Dense="true" Elevation="1">
+        <NoRecordsContent><MudAlert Severity="Severity.Info">Chưa có phiếu nào khớp bộ lọc.</MudAlert></NoRecordsContent>
         <HeaderContent>
             <MudTh>Ngày</MudTh>
             <MudTh>Biểu mẫu</MudTh>
@@ -141,7 +138,8 @@ else
 
 @code {
     private List<BieuMauEntity> _bieuMau = new();
-    private List<PhieuGhiNhan> _phieu = new();
+    private MudTable<PhieuGhiNhan>? _table;
+    private int _tongPhieu;   // tổng số phiếu khớp bộ lọc (để bật/tắt nút xuất zip)
     private Dictionary<int, string> _tenMau = new();
     private Dictionary<string, string> _tenNhanSu = new();
     private bool _dangTai = true;
@@ -181,20 +179,23 @@ else
         _bieuMau = (await BieuMauService.LayTatCaAsync()).Where(b => _duocXem is null || _duocXem.Contains(b.Id)).ToList();
         _tenMau = _bieuMau.GroupBy(b => b.Id).ToDictionary(g => g.Key, g => g.First().Ten);
         _tenNhanSu = (await NhanSuService.LayTatCaAsync()).GroupBy(n => n.MaNhanSu).ToDictionary(g => g.Key, g => g.First().HoTen);
-        await TaiAsync();
-    }
-
-    private async Task TaiAsync()
-    {
-        _dangTai = true;
-        // Lọc theo khoảng ngày + mẫu, chỉ mẫu được xem (cùng điều kiện với nút xuất zip).
-        _phieu = (await PhieuService.LayLichSuAsync(_duocXem, Ngay(_tuNgay), Ngay(_denNgay), _locMauId, null, 1, 5000)).DuLieu.ToList();
         _dangTai = false;
     }
 
-    private async Task DoiLocMau(int? v) { _locMauId = v; await TaiAsync(); }
-    private async Task DoiTuNgay(DateTime? v) { _tuNgay = v; await TaiAsync(); }
-    private async Task DoiDenNgay(DateTime? v) { _denNgay = v; await TaiAsync(); }
+    /// <summary>Nạp 1 trang phiếu từ server (dùng LayLichSuAsync sẵn có - lọc theo mẫu được xem + khoảng ngày + mẫu).</summary>
+    private async Task<TableData<PhieuGhiNhan>> LoadServerData(TableState state, System.Threading.CancellationToken token)
+    {
+        var (duLieu, tongSo) = await PhieuService.LayLichSuAsync(
+            _duocXem, Ngay(_tuNgay), Ngay(_denNgay), _locMauId, null, state.Page + 1, state.PageSize, token);
+        _tongPhieu = tongSo;
+        return new TableData<PhieuGhiNhan> { Items = duLieu, TotalItems = tongSo };
+    }
+
+    private async Task TaiLaiBang() { if (_table is not null) await _table.ReloadServerData(); }
+
+    private async Task DoiLocMau(int? v) { _locMauId = v; await TaiLaiBang(); }
+    private async Task DoiTuNgay(DateTime? v) { _tuNgay = v; await TaiLaiBang(); }
+    private async Task DoiDenNgay(DateTime? v) { _denNgay = v; await TaiLaiBang(); }
 
     private string TenMau(int id) => _tenMau.GetValueOrDefault(id) ?? $"#{id}";
     private string TenNhanSu(string? ma) => ma is null ? "" : (_tenNhanSu.GetValueOrDefault(ma) ?? ma);

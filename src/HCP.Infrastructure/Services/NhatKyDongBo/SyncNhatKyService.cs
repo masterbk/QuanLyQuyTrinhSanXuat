@@ -36,6 +36,18 @@ public sealed class SyncNhatKyService : ISyncNhatKyService
             .ToListAsync(ct);
     }
 
+    public async Task<(IReadOnlyList<SyncOutboxItem> Trang, int TongSo)> LayTrangAsync(
+        SyncOutboxStatus? loc, int trang, int soDong, CancellationToken ct = default)
+    {
+        var query = _db.SyncOutboxItems.AsNoTracking().Where(o => o.TenantId == TenantId);
+        if (loc.HasValue) query = query.Where(o => o.Status == loc.Value);
+        var tongSo = await query.CountAsync(ct);
+        var (t, n) = (Math.Max(1, trang), Math.Clamp(soDong, 1, 100));
+        var trangDl = await query.OrderByDescending(o => o.CreatedAtUtc)
+            .Skip((t - 1) * n).Take(n).ToListAsync(ct);
+        return (trangDl, tongSo);
+    }
+
     public async Task<IReadOnlyDictionary<SyncOutboxStatus, int>> DemTheoTrangThaiAsync(
         CancellationToken ct = default)
     {

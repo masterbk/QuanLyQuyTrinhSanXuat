@@ -18,6 +18,10 @@ public interface ISyncNhatKyService
     Task<IReadOnlyList<SyncOutboxItem>> LayDanhSachAsync(
         SyncOutboxStatus? loc = null, int gioiHan = 200, CancellationToken ct = default);
 
+    /// <summary>Một trang nhật ký (lọc theo trạng thái) + tổng số, sắp theo ngày tạo giảm dần - phân trang server.</summary>
+    Task<(IReadOnlyList<SyncOutboxItem> Trang, int TongSo)> LayTrangAsync(
+        SyncOutboxStatus? loc, int trang, int soDong, CancellationToken ct = default);
+
     /// <summary>Số bản ghi theo từng trạng thái (để hiển thị tổng quan).</summary>
     Task<IReadOnlyDictionary<SyncOutboxStatus, int>> DemTheoTrangThaiAsync(CancellationToken ct = default);
 
