@@ -179,7 +179,8 @@ builder.Services.AddScoped<IDanhMucService<ProductionProcess>, QuyTrinhSanXuatSe
 builder.Services.AddScoped<IDanhMucService<SubSupplier>, NccDauVaoService>();
 builder.Services.AddScoped<IDanhMucService<Staff>, NhanSuService>();
 builder.Services.AddScoped<IDanhMucService<Product>, ThucPhamService>();
-builder.Services.AddScoped<IDanhMucService<Batch>, LoSanXuatService>();
+builder.Services.AddScoped<ILoSanXuatService, LoSanXuatService>();
+builder.Services.AddScoped<IDanhMucService<Batch>>(sp => sp.GetRequiredService<ILoSanXuatService>());
 builder.Services.AddScoped<IDanhMucService<Dish>, MonAnService>();
 builder.Services.AddScoped<IDanhMucService<Menu>, ThucDonService>();
 builder.Services.AddScoped<ITruongHocService, TruongHocService>();

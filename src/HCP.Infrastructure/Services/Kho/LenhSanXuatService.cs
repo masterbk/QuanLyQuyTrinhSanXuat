@@ -56,9 +56,12 @@ public sealed class LenhSanXuatService : ILenhSanXuatService
     }
 
     public async Task<(IReadOnlyList<LenhSanXuat> Items, int Tong)> LayTrangAsync(int trang, int soDong,
-        TrangThaiLenhSX? trangThai, string? maCuaToi, CancellationToken ct = default)
+        TrangThaiLenhSX? trangThai, string? maCuaToi, DateOnly? tuNgay = null, DateOnly? denNgay = null,
+        CancellationToken ct = default)
     {
         var q = QueryDanhSach();
+        if (tuNgay is { } tn) q = q.Where(l => l.NgaySanXuat >= tn);
+        if (denNgay is { } dn) q = q.Where(l => l.NgaySanXuat <= dn);
         if (trangThai is { } tt) q = q.Where(l => l.TrangThai == tt);
         if (!string.IsNullOrWhiteSpace(maCuaToi))
         {

@@ -13,7 +13,7 @@ namespace HCP.Infrastructure.Services.DanhMuc;
 /// Quản lý Lô sản xuất của cơ sở đang đăng nhập (gồm kho chứa, các khâu, file minh chứng).
 /// Đồng bộ sang HanoiCheck qua POST /supplier/batches/merge.
 /// </summary>
-public class LoSanXuatService : IDanhMucService<Batch>
+public class LoSanXuatService : ILoSanXuatService
 {
     /// <summary>danh_sach_nguoi_thuc_hien tối đa 20 mã theo đặc tả.</summary>
     private const int MaxNguoiThucHien = 20;
@@ -45,6 +45,17 @@ public class LoSanXuatService : IDanhMucService<Batch>
 
     public async Task<IReadOnlyList<Batch>> LayTatCaAsync(CancellationToken ct = default) =>
         await QueryDayDu().AsNoTracking().OrderByDescending(b => b.NgayNhap).ThenBy(b => b.MaLo).ToListAsync(ct);
+
+    public async Task<(IReadOnlyList<Batch> Trang, int TongSo)> LayTrangAsync(int trang, int soDong, CancellationToken ct = default)
+    {
+        // Batch có global query filter theo tenant -> _db.Batches đã tự lọc cơ sở hiện hành.
+        var tongSo = await _db.Batches.CountAsync(ct);
+        var (t, n) = (Math.Max(1, trang), Math.Clamp(soDong, 1, 100));
+        var trangDl = await QueryDayDu().AsNoTracking()
+            .OrderByDescending(b => b.NgayNhap).ThenBy(b => b.MaLo)
+            .Skip((t - 1) * n).Take(n).ToListAsync(ct);
+        return (trangDl, tongSo);
+    }
 
     public Task<Batch?> LayTheoIdAsync(int id, CancellationToken ct = default) =>
         QueryDayDu().FirstOrDefaultAsync(b => b.Id == id, ct);

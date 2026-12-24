@@ -44,7 +44,8 @@ public interface ILenhSanXuatService
     /// lệnh có khâu mà người đó thực hiện. Dùng cho API app.
     /// </summary>
     Task<(IReadOnlyList<LenhSanXuat> Items, int Tong)> LayTrangAsync(int trang, int soDong,
-        TrangThaiLenhSX? trangThai, string? maCuaToi, CancellationToken ct = default);
+        TrangThaiLenhSX? trangThai, string? maCuaToi, DateOnly? tuNgay = null, DateOnly? denNgay = null,
+        CancellationToken ct = default);
 
     Task<LenhSanXuat?> LayTheoIdAsync(int id, CancellationToken ct = default);
 

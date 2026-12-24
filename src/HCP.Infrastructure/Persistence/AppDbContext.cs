@@ -487,6 +487,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>, IMultiTenantDbCo
         batch.HasMany(b => b.DanhSachFile).WithOne(f => f.Batch!)
              .HasForeignKey(f => f.BatchId).OnDelete(DeleteBehavior.Cascade);
         batch.HasIndex(b => b.MaLo).IsUnique();
+        // Màn Lô sản xuất phân trang: lọc tenant + sắp theo ngày nhập giảm dần.
+        batch.HasIndex(b => new { b.TenantId, b.NgayNhap });
         batch.IsMultiTenant().AdjustUniqueIndexes();
 
         var batchKho = builder.Entity<BatchWarehouse>();

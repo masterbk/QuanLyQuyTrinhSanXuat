@@ -102,6 +102,8 @@ namespace HCP.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_Batches_MaLo");
 
+                    b.HasIndex("TenantId", "NgayNhap");
+
                     b.ToTable("Batches", (string)null);
 
                     b.HasAnnotation("Finbuckle:MultiTenant", true);

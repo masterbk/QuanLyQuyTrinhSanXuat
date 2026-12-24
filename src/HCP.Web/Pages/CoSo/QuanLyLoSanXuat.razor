@@ -5,7 +5,7 @@
 @using Microsoft.AspNetCore.Authorization
 @attribute [Authorize(Roles = AppRoles.TenantAdmin + "," + AppRoles.TenantStaff)]
 @attribute [Authorize(Policy = ChucNang.ChinhSach.LoSanXuat)]
-@inject IDanhMucService<Batch> LoService
+@inject ILoSanXuatService LoService
 @inject IDanhMucService<Product> ThucPhamService
 @inject IDanhMucService<Warehouse> KhoService
 @inject IDanhMucService<ProductionStep> KhauService
@@ -45,13 +45,10 @@
 {
     <MudProgressLinear Indeterminate="true" />
 }
-else if (_danhSach.Count == 0)
-{
-    <MudAlert Severity="Severity.Info">Chưa có lô sản xuất nào.</MudAlert>
-}
 else
 {
-    <MudTable Items="_danhSach" Hover="true" Elevation="1" Dense="true">
+    <MudTable @ref="_table" ServerData="LoadServerData" Hover="true" Elevation="1" Dense="true">
+        <NoRecordsContent><MudAlert Severity="Severity.Info">Chưa có lô sản xuất nào.</MudAlert></NoRecordsContent>
         <HeaderContent>
             <MudTh Style="width:56px">STT</MudTh>
             <MudTh>Mã lô</MudTh>
@@ -63,7 +60,7 @@ else
             <MudTh Style="width:150px"></MudTh>
         </HeaderContent>
         <RowTemplate>
-            <MudTd DataLabel="STT">@(_danhSach.IndexOf(context)+1)</MudTd>
+            <MudTd DataLabel="STT">@(_trangHienTai.IndexOf(context)+1)</MudTd>
             <MudTd DataLabel="Mã lô"><b>@context.MaLo</b></MudTd>
             <MudTd DataLabel="Tên lô">@context.TenLo</MudTd>
             <MudTd DataLabel="Thực phẩm">@context.MaSanPham</MudTd>
@@ -327,7 +324,8 @@ else
 </MudDialog>
 
 @code {
-    private List<Batch> _danhSach = new();
+    private MudTable<Batch>? _table;
+    private List<Batch> _trangHienTai = new();
     private List<Product> _sanPham = new();
     // v2.7.1: ngày sản xuất / hạn sử dụng của lô chỉ bắt buộc khi danh mục thực phẩm chuẩn của
     // thực phẩm yêu cầu. Tra theo ma_loai_sp của thực phẩm đang chọn để gắn dấu * và ghi chú.
@@ -357,10 +355,18 @@ else
 
     protected override async Task OnInitializedAsync() => await TaiDanhSachAsync();
 
+    private async Task<TableData<Batch>> LoadServerData(TableState state, System.Threading.CancellationToken token)
+    {
+        var (trang, tongSo) = await LoService.LayTrangAsync(state.Page + 1, state.PageSize, token);
+        _trangHienTai = trang.ToList();
+        return new TableData<Batch> { Items = _trangHienTai, TotalItems = tongSo };
+    }
+
+    private async Task TaiLaiBang() { if (_table is not null) await _table.ReloadServerData(); }
+
     private async Task TaiDanhSachAsync()
     {
         _dangTai = true;
-        _danhSach = (await LoService.LayTatCaAsync()).ToList();
         _sanPham = (await ThucPhamService.LayTatCaAsync()).ToList();
         _kho = (await KhoService.LayTatCaAsync()).ToList();
         _khau = (await KhauService.LayTatCaAsync()).ToList();
@@ -499,7 +505,7 @@ else
         if (ketQua.ThanhCong)
         {
             _hienForm = false;
-            await TaiDanhSachAsync();
+            await TaiLaiBang();
         }
     }
 
@@ -515,6 +521,6 @@ else
         var ketQua = await LoService.XoaAsync(lo.Id);
         Snackbar.Add(ketQua.ThongBao, ketQua.ThanhCong ? Severity.Success : Severity.Error);
 
-        if (ketQua.ThanhCong) await TaiDanhSachAsync();
+        if (ketQua.ThanhCong) await TaiLaiBang();
     }
 }

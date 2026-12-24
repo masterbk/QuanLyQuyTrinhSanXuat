@@ -63,20 +63,20 @@ else
     }
 
     <div class="d-flex flex-wrap gap-2 align-center mb-3">
-        <MudDatePicker Date="_tuNgay" DateChanged="@(async d => { _tuNgay = d; await TaiAsync(); })"
+        <MudDatePicker Date="_tuNgay" DateChanged="@(async d => { _tuNgay = d; await TaiLaiBang(); })"
                        Label="Từ ngày" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="dd/MM/yyyy"
                        Editable="true" Mask="@(new DateMask("dd/MM/yyyy"))" Clearable="true" Style="min-width:150px" />
-        <MudDatePicker Date="_denNgay" DateChanged="@(async d => { _denNgay = d; await TaiAsync(); })"
+        <MudDatePicker Date="_denNgay" DateChanged="@(async d => { _denNgay = d; await TaiLaiBang(); })"
                        Label="Đến ngày" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="dd/MM/yyyy"
                        Editable="true" Mask="@(new DateMask("dd/MM/yyyy"))" Clearable="true" Style="min-width:150px" />
         <MudSelect T="TrangThaiLenhSX?" Value="_locTrangThai" Label="Trạng thái" Variant="Variant.Outlined"
                    Margin="Margin.Dense" Clearable="true" Style="min-width:150px"
-                   ValueChanged="@(async (TrangThaiLenhSX? v) => { _locTrangThai = v; await TaiAsync(); })">
+                   ValueChanged="@(async (TrangThaiLenhSX? v) => { _locTrangThai = v; await TaiLaiBang(); })">
             <MudSelectItem T="TrangThaiLenhSX?" Value="@(TrangThaiLenhSX.MoiTao)">Mới tạo</MudSelectItem>
             <MudSelectItem T="TrangThaiLenhSX?" Value="@(TrangThaiLenhSX.HoanThanh)">Hoàn thành</MudSelectItem>
             <MudSelectItem T="TrangThaiLenhSX?" Value="@(TrangThaiLenhSX.DaHuy)">Đã huỷ</MudSelectItem>
         </MudSelect>
-        <MudText Typo="Typo.caption" Class="mud-text-secondary">@_danhSach.Count lệnh</MudText>
+        <MudText Typo="Typo.caption" Class="mud-text-secondary">@_tong lệnh</MudText>
     </div>
 
     @if (_dangTaiDs)
@@ -84,13 +84,8 @@ else
         <MudProgressLinear Indeterminate="true" Class="mb-2" />
     }
 
-    @if (_danhSach.Count == 0)
-    {
-        <MudAlert Severity="Severity.Info">Không có lệnh nào khớp bộ lọc (thử mở rộng khoảng ngày).</MudAlert>
-    }
-    else
-    {
-        <MudTable Items="_danhSach" Hover="true" Dense="true" Elevation="1">
+    <MudTable @ref="_table" ServerData="LoadServerData" Hover="true" Dense="true" Elevation="1">
+        <NoRecordsContent><MudAlert Severity="Severity.Info">Không có lệnh nào khớp bộ lọc (thử mở rộng khoảng ngày).</MudAlert></NoRecordsContent>
             <HeaderContent>
                 <MudTh Style="width:56px">STT</MudTh>
                 <MudTh>Mã lệnh</MudTh>
@@ -101,7 +96,7 @@ else
                 <MudTh Style="width:210px"></MudTh>
             </HeaderContent>
             <RowTemplate>
-                <MudTd DataLabel="STT">@(_danhSach.IndexOf(context)+1)</MudTd>
+                <MudTd DataLabel="STT">@(_trangHienTai.IndexOf(context)+1)</MudTd>
                 <MudTd DataLabel="Mã lệnh"><b>@context.MaLenh</b></MudTd>
                 <MudTd DataLabel="Sản phẩm">
                     @foreach (var sp in context.SanPham)
@@ -183,7 +178,6 @@ else
                 <MudTablePager RowsPerPageString="Số dòng mỗi trang:" />
             </PagerContent>
         </MudTable>
-    }
 }
 
 @* ==================== Hoàn thành ==================== *@
@@ -471,7 +465,9 @@ else
 </MudDialog>
 
 @code {
-    private List<LenhSanXuat> _danhSach = new();
+    private MudTable<LenhSanXuat>? _table;
+    private List<LenhSanXuat> _trangHienTai = new();
+    private int _tong;
     private List<Product> _thanhPham = new();          // chỉ thành phẩm CÓ định mức
     private List<Warehouse> _kho = new();
     private List<ProductionProcess> _quyTrinh = new(); // chỉ quy trình có ít nhất 1 khâu
@@ -564,7 +560,7 @@ else
             _maNhanSuHienTai = _coQuyenNhapLieu ? null : await LenhSanXuatApi.MaNhanSuHienTaiAsync(user, Db);
         }
         await TaiDanhMucAsync();   // danh mục ít đổi -> chỉ nạp một lần
-        await TaiAsync();          // danh sách lệnh theo bộ lọc
+        await TaiLaiBang();          // danh sách lệnh theo bộ lọc
         _dangTai = false;
     }
 
@@ -586,15 +582,18 @@ else
             .Where(p => p.LoaiSanPham == LoaiSanPham.ThanhPham && coDinhMuc.ContainsKey(p.Id)).ToList();
     }
 
-    // Nạp lại DANH SÁCH lệnh theo bộ lọc (khoảng ngày + trạng thái) - lọc trên DB, không tải toàn bộ lịch sử.
-    private async Task TaiAsync()
+    // Phân trang server: lọc (khoảng ngày + trạng thái) + phân trang trên DB, không tải toàn bộ lịch sử.
+    private async Task<TableData<LenhSanXuat>> LoadServerData(TableState state, System.Threading.CancellationToken token)
     {
-        _dangTaiDs = true;
         var tu = _tuNgay is { } d1 ? DateOnly.FromDateTime(d1) : (DateOnly?)null;
         var den = _denNgay is { } d2 ? DateOnly.FromDateTime(d2) : (DateOnly?)null;
-        _danhSach = (await LenhService.LayTheoLocAsync(tu, den, _locTrangThai)).ToList();
-        _dangTaiDs = false;
+        var (items, tong) = await LenhService.LayTrangAsync(state.Page + 1, state.PageSize, _locTrangThai, null, tu, den, token);
+        _trangHienTai = items.ToList();
+        _tong = tong;
+        return new TableData<LenhSanXuat> { Items = _trangHienTai, TotalItems = tong };
     }
+
+    private async Task TaiLaiBang() { if (_table is not null) await _table.ReloadServerData(); }
 
     private string TenThanhPham(string ma) => _tenThanhPham.GetValueOrDefault(ma) ?? ma;
 
@@ -605,7 +604,7 @@ else
     {
         var dialog = await DialogService.ShowAsync<TaoLenhSanXuatDialog>("Tạo lệnh sản xuất", _dialogOptions);
         var kq = await dialog.Result;
-        if (kq is { Canceled: false }) await TaiAsync();
+        if (kq is { Canceled: false }) await TaiLaiBang();
     }
 
     /// <summary>Mở form sửa trên BẢN SAO - bấm Huỷ thì dữ liệu đang theo dõi không bị đổi theo.</summary>
@@ -733,7 +732,7 @@ else
             : await LenhService.CapNhatAsync(_input);
         _dangLuu = false;
         Snackbar.Add(kq.ThongBao, kq.ThanhCong ? Severity.Success : Severity.Error);
-        if (kq.ThanhCong) { _hienForm = false; await TaiAsync(); }
+        if (kq.ThanhCong) { _hienForm = false; await TaiLaiBang(); }
     }
 
     // ---------- Hoàn thành ----------
@@ -795,7 +794,7 @@ else
             _coQuyenNhapLieu, _maNhanSuHienTai, hanSuDung);
         _dangXuLy = false;
         Snackbar.Add(kq.ThongBao, kq.ThanhCong ? Severity.Success : Severity.Error);
-        if (kq.ThanhCong) { _hienHoanThanh = false; await TaiAsync(); }
+        if (kq.ThanhCong) { _hienHoanThanh = false; await TaiLaiBang(); }
     }
 
     // ---------- Huỷ / xoá ----------
@@ -820,7 +819,7 @@ else
         var kq = await LenhService.HuyAsync(_lenhHuy.Id, _lyDoHuy);
         _dangXuLy = false;
         Snackbar.Add(kq.ThongBao, kq.ThanhCong ? Severity.Success : Severity.Error);
-        if (kq.ThanhCong) { _hienHuy = false; await TaiAsync(); }
+        if (kq.ThanhCong) { _hienHuy = false; await TaiLaiBang(); }
     }
 
     private async Task XoaAsync(LenhSanXuat lenh)
@@ -831,6 +830,6 @@ else
 
         var kq = await LenhService.XoaAsync(lenh.Id);
         Snackbar.Add(kq.ThongBao, kq.ThanhCong ? Severity.Success : Severity.Error);
-        if (kq.ThanhCong) await TaiAsync();
+        if (kq.ThanhCong) await TaiLaiBang();
     }
 }
