@@ -466,6 +466,11 @@ public sealed class DonHangBanService : IDonHangBanService
     private static readonly HashSet<string> DaQuaChoXacNhanTrenHnC = new(StringComparer.OrdinalIgnoreCase)
         { "DANG_CHUAN_BI", "DANG_GIAO", "DA_GIAO", "GIAO_HANG_THANH_CONG", "TRA_HANG" };
 
+    /// <summary>Trạng thái HnC đã "chốt" - KHÔNG đẩy HUY nữa: đã huỷ/từ chối rồi, hoặc đã giao xong/trả hàng (HnC
+    /// sẽ từ chối chuyển các trạng thái này sang HUY).</summary>
+    private static readonly HashSet<string> HnCDaChot = new(StringComparer.OrdinalIgnoreCase)
+        { "HUY", "TU_CHOI", "GIAO_HANG_THANH_CONG", "TRA_HANG" };
+
     public async Task<KetQuaThaoTac> XacNhanAsync(int id, CancellationToken ct = default)
     {
         var don = await QueryDayDu().FirstOrDefaultAsync(d => d.Id == id, ct);
@@ -1189,6 +1194,20 @@ public sealed class DonHangBanService : IDonHangBanService
         if (don.TrangThai == TrangThaiDonHangBan.DaHuy) return KetQuaThaoTac.Loi("Đơn này đã huỷ rồi.");
         if (don.TrangThai == TrangThaiDonHangBan.DaGiao)
             return KetQuaThaoTac.Loi("Đơn đã giao không huỷ được. Hàng bị trả lại thì dùng Kiểm kê / Điều chỉnh tồn.");
+
+        // Báo HUY sang HanoiCheck TRƯỚC khi lưu nội bộ, để 2 bên luôn khớp (lỗ hổng cũ: huỷ nội bộ mà HnC vẫn
+        // "Đang chuẩn bị"). Công tắc tắt/chưa cấu hình -> bỏ qua (ChuaCauHinh). HnC đã chốt (đã huỷ/giao xong/
+        // trả hàng) -> không đẩy vì HnC sẽ từ chối. Lỗi thật -> chặn huỷ để không lệch trạng thái và không lỡ
+        // trả hàng về kho khi HnC chưa huỷ.
+        if (don.Nguon == NguonDonHang.HanoiCheck && don.MaDonHnC is not null && _db.TenantInfo?.Id is { } tenantId
+            && !HnCDaChot.Contains(don.TrangThaiHnC ?? ""))
+        {
+            var ket = await _orderCommandClient.DoiTrangThaiAsync(tenantId, don.MaDonHnC, "HUY", lyDo, ct);
+            if (!ket.ThanhCong && !ket.ChuaCauHinh)
+                return KetQuaThaoTac.Loi($"Không báo được huỷ sang HanoiCheck: {ket.ThongBao}. "
+                    + "Thử lại, hoặc huỷ trực tiếp trên cổng HanoiCheck rồi đồng bộ.");
+            if (ket.ThanhCong) don.TrangThaiHnC = "HUY";
+        }
 
         var now = DateTime.UtcNow;
         var traVeKho = don.TrangThai is TrangThaiDonHangBan.DangGiao or TrangThaiDonHangBan.ChoGiaoHang;
