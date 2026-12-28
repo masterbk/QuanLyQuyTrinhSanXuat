@@ -200,6 +200,41 @@ public class DonHangBanServiceTests
         Assert.Equal(50m, TonLo("LOTP_HET_HAN"));     // lô hết hạn không bị đụng tới
     }
 
+    /// <summary>
+    /// Đơn "nhập bù" cho ngày giao đã qua: lô còn hạn TẠI ngày giao nhưng nay đã quá HSD vẫn phải xuất
+    /// được - chốt xét theo min(hôm nay, ngày giao), không cứng theo hôm nay. Ngày giao quá khứ chỉ có ở
+    /// đơn HanoiCheck (lập tay bị chặn) nên gán thẳng NgayGiao sau khi tạo để mô phỏng.
+    /// </summary>
+    [Fact]
+    public async Task Xuat_Kho_Don_Nhap_Bu_Cho_Phep_Lo_Con_Han_Luc_Giao()
+    {
+        Seed();
+        using (var db = MoDb())   // lô nay đã quá HSD (hôm qua) nhưng còn hạn vào ngày giao (3 ngày trước)
+        {
+            db.KhoGiaoDichs.Add(new KhoGiaoDich
+            {
+                MaSanPham = "BANH_MI", MaKho = "KHO01", MaLo = "LO_BU", SoLuong = 20m,
+                HanSuDung = GioVietNam.HomNay.AddDays(-1),
+                Loai = LoaiGiaoDichKho.NhapThanhPham, ThoiGianUtc = DateTime.UtcNow
+            });
+            db.SaveChanges();
+        }
+        var id = await TaoAsync(Don((4, 5000)));
+        int dongId;
+        using (var db = MoDb())
+        {
+            var don = await db.DonHangBans.Include(d => d.Dong).SingleAsync();
+            don.NgayGiao = GioVietNam.HomNay.AddDays(-3);   // nhập bù cho ngày đã qua
+            await db.SaveChangesAsync();
+            dongId = don.Dong.Single().Id;
+        }
+
+        var kq = await ChayAsync(s => s.XuatKhoAsync(id, new[] { new PhanBoLoRequest(dongId, "LO_BU", 4m, null) }, "NS01"));
+
+        Assert.True(kq.ThanhCong, kq.ThongBao);
+        Assert.Equal(16m, TonLo("LO_BU"));   // 20 - 4: lô còn hạn lúc giao vẫn trừ được
+    }
+
     [Fact]
     public async Task Tao_Don_Tu_Sinh_Ma_Tinh_Tong_Tien_Lay_Dia_Chi_Khach_Chua_Dong_Kho()
     {

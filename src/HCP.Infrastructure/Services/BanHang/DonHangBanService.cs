@@ -633,6 +633,18 @@ public sealed class DonHangBanService : IDonHangBanService
         return (nhuCau, monAn, null);
     }
 
+    /// <summary>
+    /// Mốc để xét lô hết hạn khi xuất đơn = min(hôm nay, ngày giao). Đơn "nhập bù" cho ngày đã qua
+    /// (ngày giao ở quá khứ) thì lấy ngày giao: lô còn hạn tại thời điểm giao vẫn xuất được dù nay đã
+    /// quá HSD. Đơn giao hôm nay/tương lai vẫn lấy hôm nay nên lô thực sự hết hạn vẫn bị chặn, và hành
+    /// vi cảnh báo "hết hạn trước ngày giao" cho đơn tương lai không đổi.
+    /// </summary>
+    private static DateOnly MocChanHanXuat(DonHangBan don)
+    {
+        var homNay = GioVietNam.HomNay;
+        return don.NgayGiao is { } ng && ng < homNay ? ng : homNay;
+    }
+
     private async Task<List<DongXuatKhoDto>> DungGoiYAsync(DonHangBan don, CancellationToken ct)
     {
         var (nhuCau, monAn, _) = await TachNhuCauAsync(don, ct);
@@ -656,17 +668,17 @@ public sealed class DonHangBanService : IDonHangBanService
                 .ToDictionary(g => g.Key, g => g.Select(x => x.MaLo!).Distinct().ToList());
         }
 
-        var homNay = GioVietNam.HomNay;
+        var mocChan = MocChanHanXuat(don);
         var conLai = new Dictionary<string, List<(string MaLo, DateOnly? Hsd, decimal Ton)>>();
         foreach (var m in ma)
         {
             var lots = await LayLoFefoAsync(m, don.MaKho, ct);
             if (loHnC.TryGetValue(m, out var uuTien))
                 lots = lots.OrderBy(l => uuTien.IndexOf(l.MaLo) is var i && i >= 0 ? i : int.MaxValue).ToList();
-            // Lô ĐÃ HẾT HẠN xuống cuối danh sách (OrderBy ổn định nên thứ tự FEFO/HnC bên trên được giữ) và
-            // bên dưới không điền sẵn số lượng cho nó. Vẫn hiển thị để người dùng thấy lô đó đang tồn, nhưng
-            // không còn là lựa chọn mặc định - trước đây lô quá hạn có hạn sớm nhất nên luôn đứng đầu.
-            conLai[m] = lots.OrderBy(l => HanDung.DaHetHan(l.Hsd, homNay) ? 1 : 0).ToList();
+            // Lô ĐÃ HẾT HẠN (so với mốc chặn = min(hôm nay, ngày giao)) xuống cuối danh sách (OrderBy ổn
+            // định nên thứ tự FEFO/HnC bên trên được giữ) và bên dưới không điền sẵn số lượng cho nó. Vẫn
+            // hiển thị để người dùng thấy lô đó đang tồn, nhưng không còn là lựa chọn mặc định.
+            conLai[m] = lots.OrderBy(l => HanDung.DaHetHan(l.Hsd, mocChan) ? 1 : 0).ToList();
         }
         var daGoiY = new Dictionary<(string, string), decimal>();
 
@@ -678,7 +690,7 @@ public sealed class DonHangBanService : IDonHangBanService
             foreach (var lot in conLai[n.MaHang])
             {
                 var daDung = daGoiY.GetValueOrDefault((n.MaHang, lot.MaLo));
-                var goiY = HanDung.DaHetHan(lot.Hsd, homNay)
+                var goiY = HanDung.DaHetHan(lot.Hsd, mocChan)
                     ? 0
                     : Math.Min(canPhanBo, Math.Max(0, lot.Ton - daDung));
                 if (goiY > 0)
@@ -751,7 +763,7 @@ public sealed class DonHangBanService : IDonHangBanService
         var tonLo = goiY.SelectMany(g => g.Lo.Select(x => (g.MaThanhPham, x.MaLo, x.HanSuDung, x.Ton)))
             .DistinctBy(x => (x.MaThanhPham, x.MaLo))
             .ToDictionary(x => (x.MaThanhPham, x.MaLo), x => (x.HanSuDung, x.Ton));
-        var homNayXuat = GioVietNam.HomNay;
+        var mocChanXuat = MocChanHanXuat(don);
         foreach (var nhom in chot.GroupBy(p => (MaHang(p), p.MaLo)))
         {
             var co = tonLo.TryGetValue(nhom.Key, out var t);
@@ -761,8 +773,9 @@ public sealed class DonHangBanService : IDonHangBanService
                 return KetQuaThaoTac.Loi($"Lô \"{nhom.Key.MaLo}\" của \"{nhom.Key.Item1}\" chỉ còn {ton:0.###}, "
                                          + $"không xuất được {can:0.###}.");
 
-            // Chặn cứng hàng quá hạn: kiểm ở server nên app bản cũ cũng được chặn.
-            if (co && HanDung.DaHetHan(t.HanSuDung, homNayXuat))
+            // Chặn cứng hàng quá hạn tại mốc giao (min hôm nay/ngày giao): kiểm ở server nên app bản cũ
+            // cũng được chặn. Đơn nhập bù cho ngày quá khứ: lô còn hạn lúc giao vẫn qua được chốt này.
+            if (co && HanDung.DaHetHan(t.HanSuDung, mocChanXuat))
                 return KetQuaThaoTac.Loi($"Lô \"{nhom.Key.MaLo}\" của \"{nhom.Key.Item1}\" đã hết hạn ngày "
                     + $"{t.HanSuDung:dd/MM/yyyy} - không xuất bán được. Chọn lô khác; nếu hạn dùng nhập sai thì "
                     + "sửa ở màn Lô sản xuất rồi xuất lại.");

@@ -102,6 +102,19 @@ class _ManXuatKhoState extends ConsumerState<ManXuatKho> {
   /// Ngày hẹn giao của đơn - để cảnh báo lô còn hạn hôm nay nhưng hết hạn trước lúc giao.
   DateTime? get _ngayGiao => widget.don.ngayGiao;
 
+  /// Mốc xét lô hết hạn khi xuất = min(hôm nay, ngày giao). Đơn "nhập bù" cho ngày đã qua (ngày giao ở
+  /// quá khứ) lấy ngày giao: lô còn hạn lúc giao vẫn chọn được dù nay đã quá HSD. Khớp đúng chốt server.
+  DateTime get _mocChanHan {
+    final homNay = bayGioVietNam();
+    final ng = _ngayGiao;
+    if (ng != null &&
+        DateTime(ng.year, ng.month, ng.day)
+            .isBefore(DateTime(homNay.year, homNay.month, homNay.day))) {
+      return ng;
+    }
+    return homNay;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -356,8 +369,11 @@ class _ManXuatKhoState extends ConsumerState<ManXuatKho> {
                                 'Lô ${l.maLo}${l.hanSuDung == null ? '' : ' · HSD ${_ngayVn.format(l.hanSuDung!)}'}'
                                 '\nTồn ${_so(l.ton)}',
                               ),
-                              if (l.daHetHan)
+                              if (l.hetHanToi(_mocChanHan))
                                 _Nhan('ĐÃ HẾT HẠN', Theme.of(context).colorScheme.error)
+                              else if (l.daHetHan)
+                                // Quá HSD hôm nay nhưng còn hạn tại ngày giao (đơn nhập bù ngày quá khứ) -> vẫn xuất được.
+                                const _Nhan('Quá HSD — còn hạn lúc giao', Colors.blueGrey)
                               else if (_ngayGiao != null && l.hetHanToi(_ngayGiao!))
                                 const _Nhan('Hết hạn trước ngày giao', Colors.orange),
                             ],
@@ -368,8 +384,9 @@ class _ManXuatKhoState extends ConsumerState<ManXuatKho> {
                           flex: 2,
                           child: TextFormField(
                             controller: l.soLuong,
-                            // Lô hết hạn: khoá ô nhập. Máy chủ cũng chặn nên app bản cũ vẫn an toàn.
-                            enabled: !l.daHetHan,
+                            // Khoá ô nhập khi lô hết hạn TẠI MỐC GIAO (min hôm nay/ngày giao). Đơn nhập bù
+                            // ngày quá khứ: lô còn hạn lúc giao mở khoá. Máy chủ cùng chốt nên luôn khớp.
+                            enabled: !l.hetHanToi(_mocChanHan),
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             decoration: const InputDecoration(labelText: 'Xuất', border: OutlineInputBorder()),
                             onChanged: (_) => setState(() {}),
