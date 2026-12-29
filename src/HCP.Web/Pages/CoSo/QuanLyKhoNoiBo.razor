@@ -11,6 +11,7 @@
 @inject IDanhMucService<Product> ThucPhamService
 @inject IDanhMucService<Warehouse> KhoDanhMucService
 @inject IDanhMucService<SubSupplier> NccService
+@inject ILoSanXuatService LoService
 @inject ISnackbar Snackbar
 
 <PageTitle>Quản lý kho</PageTitle>
@@ -193,6 +194,93 @@ else
             }
         </MudTabPanel>
         </AuthorizeView>
+
+        <AuthorizeView Roles="@AppRoles.QuyenNhapLieu" Context="quyenTp">
+        <MudTabPanel Text="Nhập thành phẩm (mua ngoài)">
+            @if (_thanhPham.Count == 0 || _kho.Count == 0)
+            {
+                <MudAlert Severity="Severity.Warning">
+                    Cần có ít nhất một <b>Thành phẩm</b> (khai ở màn Thực phẩm/SKU, chọn phân loại
+                    "Thành phẩm") và một <b>Kho</b>.
+                </MudAlert>
+            }
+            else
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                    Dùng cho hàng <b>mua đứt bán lại</b> (không tự sản xuất, không trừ định mức). Hãy tạo
+                    <b>Lô</b> ở màn <b>Lô sản xuất</b> trước (để đồng bộ HanoiCheck), rồi nhập số lượng tồn vào
+                    đúng lô đó tại đây.
+                </MudAlert>
+                <MudForm @ref="_formTp" Model="_nhapTp">
+                    <MudGrid>
+                        <MudItem xs="12" sm="6">
+                            <MudSelect T="string" Value="_nhapTp.MaSanPham" ValueChanged="ChonThanhPham"
+                                       Label="Thành phẩm" Variant="Variant.Outlined"
+                                       Required="true" RequiredError="Chọn thành phẩm">
+                                @foreach (var tp in _thanhPham)
+                                {
+                                    <MudSelectItem T="string" Value="@tp.MaSanPham">
+                                        @tp.TenSanPham (@tp.MaSanPham)
+                                    </MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudSelect T="string" @bind-Value="_nhapTp.MaLo" Label="Lô (tạo ở màn Lô sản xuất)"
+                                       Variant="Variant.Outlined" Required="true" RequiredError="Chọn lô"
+                                       Disabled="@(string.IsNullOrWhiteSpace(_nhapTp.MaSanPham))">
+                                @foreach (var lo in LoCuaThanhPham())
+                                {
+                                    <MudSelectItem T="string" Value="@lo.MaLo">
+                                        @lo.MaLo — @lo.TenLo@(lo.HanSuDung is { } h ? $" (HSD {h:dd/MM/yyyy})" : "")
+                                    </MudSelectItem>
+                                }
+                            </MudSelect>
+                            @if (!string.IsNullOrWhiteSpace(_nhapTp.MaSanPham) && !LoCuaThanhPham().Any())
+                            {
+                                <MudText Typo="Typo.caption" Class="mud-text-warning d-block mt-1">
+                                    Thành phẩm này chưa có lô. Hãy tạo lô ở màn <b>Lô sản xuất</b> trước.
+                                </MudText>
+                            }
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudSelect T="string" @bind-Value="_nhapTp.MaKho" Label="Kho nhập"
+                                       Variant="Variant.Outlined" Required="true" RequiredError="Chọn kho">
+                                @foreach (var k in _kho)
+                                {
+                                    <MudSelectItem T="string" Value="@k.MaKho">@k.TenKho (@k.MaKho)</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudNumericField @bind-Value="_nhapTp.SoLuong" Label="Số lượng"
+                                             Variant="Variant.Outlined" Min="0m" />
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudSelect T="string" @bind-Value="_nhapTp.MaNccDauVao" Label="Nhà cung ứng"
+                                       Variant="Variant.Outlined" Clearable="true" HelperText="Không bắt buộc.">
+                                @foreach (var ncc in _ncc)
+                                {
+                                    <MudSelectItem T="string" Value="@ncc.MaNccDauVao">@ncc.Ten (@ncc.MaNccDauVao)</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudTextField @bind-Value="_nhapTp.GhiChu" Label="Ghi chú"
+                                          Variant="Variant.Outlined" MaxLength="1000" />
+                        </MudItem>
+                    </MudGrid>
+
+                    <div class="d-flex justify-end mt-3">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_dangLuu"
+                                   StartIcon="@Icons.Material.Filled.AddBox" OnClick="NhapThanhPhamAsync">
+                            Nhập kho
+                        </MudButton>
+                    </div>
+                </MudForm>
+            }
+        </MudTabPanel>
+        </AuthorizeView>
     </MudTabs>
 }
 
@@ -234,6 +322,8 @@ else
     private List<TonKhoDto> _ton = new();
     private List<KhoGiaoDich> _lichSu = new();
     private List<Product> _nguyenLieu = new();
+    private List<Product> _thanhPham = new();
+    private List<Batch> _loTatCa = new();
     private List<Warehouse> _kho = new();
     private List<SubSupplier> _ncc = new();
 
@@ -243,6 +333,9 @@ else
     private MudForm? _form;
     private NhapKhoRequest _nhap = new();
     private DateTime? _hanSuDung;
+
+    private MudForm? _formTp;
+    private NhapKhoRequest _nhapTp = new();
 
     private bool _hienDieuChinh;
     private TonKhoDto? _dcRow;
@@ -258,11 +351,46 @@ else
         _dangTai = true;
         _ton = (await KhoService.LayTonAsync()).ToList();
         _lichSu = (await KhoService.LayLichSuAsync()).ToList();
-        _nguyenLieu = (await ThucPhamService.LayTatCaAsync())
-            .Where(p => p.LoaiSanPham == LoaiSanPham.NguyenLieu).ToList();
+        var thucPham = (await ThucPhamService.LayTatCaAsync()).ToList();
+        _nguyenLieu = thucPham.Where(p => p.LoaiSanPham == LoaiSanPham.NguyenLieu).ToList();
+        _thanhPham = thucPham.Where(p => p.LoaiSanPham == LoaiSanPham.ThanhPham).ToList();
+        _loTatCa = (await LoService.LayTatCaAsync()).ToList();
         _kho = (await KhoDanhMucService.LayTatCaAsync()).ToList();
         _ncc = (await NccService.LayTatCaAsync()).ToList();
         _dangTai = false;
+    }
+
+    // Các lô (Batch) của thành phẩm đang chọn, mới nhập trước. Nhập kho thành phẩm mua ngoài phải gắn vào
+    // một lô có thật (đã tạo ở màn Lô sản xuất) để truy xuất + đồng bộ HanoiCheck.
+    private IEnumerable<Batch> LoCuaThanhPham() =>
+        string.IsNullOrWhiteSpace(_nhapTp.MaSanPham)
+            ? Enumerable.Empty<Batch>()
+            : _loTatCa.Where(b => b.MaSanPham == _nhapTp.MaSanPham);
+
+    private void ChonThanhPham(string ma)
+    {
+        _nhapTp.MaSanPham = ma;
+        _nhapTp.MaLo = "";   // đổi thành phẩm thì bỏ lô đã chọn (lô thuộc thành phẩm khác)
+    }
+
+    private async Task NhapThanhPhamAsync()
+    {
+        if (_formTp is not null)
+        {
+            await _formTp.Validate();
+            if (!_formTp.IsValid) return;
+        }
+
+        _dangLuu = true;
+        var kq = await KhoService.NhapThanhPhamAsync(_nhapTp);
+        _dangLuu = false;
+
+        Snackbar.Add(kq.ThongBao, kq.ThanhCong ? Severity.Success : Severity.Error);
+        if (kq.ThanhCong)
+        {
+            _nhapTp = new NhapKhoRequest();
+            await TaiAsync();
+        }
     }
 
     private static string? CanhBaoHsd(DateOnly hsd)

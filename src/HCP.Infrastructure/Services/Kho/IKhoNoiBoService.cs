@@ -56,6 +56,14 @@ public interface IKhoNoiBoService
     Task<KetQuaThaoTac> NhapNguyenLieuAsync(NhapKhoRequest req, CancellationToken ct = default);
 
     /// <summary>
+    /// Nhập kho THÀNH PHẨM mua ngoài (hàng mua đứt bán lại, không tự sản xuất nên không qua lệnh SX / định mức).
+    /// Sản phẩm phải là Product loại ThanhPham; mã lô phải là một Lô (Batch) có thật của đúng thành phẩm đó
+    /// (tạo trước ở màn Lô sản xuất để đồng bộ HanoiCheck). Ghi một dòng sổ kho "Nhập TP" (dương). Hạn dùng lấy
+    /// theo lô nếu không truyền.
+    /// </summary>
+    Task<KetQuaThaoTac> NhapThanhPhamAsync(NhapKhoRequest req, CancellationToken ct = default);
+
+    /// <summary>
     /// Với mỗi nguyên liệu (phải là Product loại NguyenLieu): tạo một Lô (Batch, DongBoHnC=false) rồi nhập kho đúng
     /// số lượng vào lô đó. Dùng cho "Tạo lệnh nhập nguyên liệu" từ đơn hàng (web + app). Trả tóm tắt; nguyên liệu lỗi
     /// được bỏ qua và liệt kê, KHÔNG làm hỏng các nguyên liệu khác.

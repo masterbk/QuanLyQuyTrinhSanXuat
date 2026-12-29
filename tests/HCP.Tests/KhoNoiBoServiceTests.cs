@@ -80,6 +80,92 @@ public class KhoNoiBoServiceTests
         Assert.False((await new KhoNoiBoService(db).NhapNguyenLieuAsync(Req("LO1", -5))).ThanhCong);
     }
 
+    // ===== Nhập thành phẩm mua ngoài (Phương án A): thành phẩm vào kho qua lô có thật, không qua lệnh SX =====
+
+    private static readonly DateOnly HsdTp = new(2027, 6, 30);
+
+    /// <summary>Seed một thành phẩm "SCVNM" + kho + một lô "LOTP1" của nó (chứa KHO01, có HSD).</summary>
+    private void SeedThanhPhamCoLo(string tenant)
+    {
+        using var db = MoDb(tenant);
+        db.Products.Add(new Product
+        {
+            MaSanPham = "SCVNM", TenSanPham = "Sữa chua Vinamilk", MaLoaiSp = "",
+            LoaiSanPham = LoaiSanPham.ThanhPham, DonViTinh = "hộp"
+        });
+        db.Warehouses.Add(new Warehouse { MaKho = "KHO01", TenKho = "Kho", DiaChi = "HN" });
+        db.Batches.Add(new Batch
+        {
+            MaSanPham = "SCVNM", MaLo = "LOTP1", TenLo = "Sữa chua lô 1",
+            NgayNhap = new DateOnly(2026, 12, 28), HanSuDung = HsdTp,
+            DanhSachKho = { new BatchWarehouse { MaKho = "KHO01" } }
+        });
+        db.SaveChanges();
+    }
+
+    private static NhapKhoRequest ReqTp(string lo, decimal sl, string kho = "KHO01") => new()
+    {
+        MaSanPham = "SCVNM", MaKho = kho, MaLo = lo, SoLuong = sl
+    };
+
+    [Fact]
+    public async Task Nhap_Thanh_Pham_Cong_Ton_Va_Lay_Hsd_Theo_Lo()
+    {
+        SeedThanhPhamCoLo(CoSoA);
+        using (var db = MoDb(CoSoA))
+        {
+            var svc = new KhoNoiBoService(db);
+            Assert.True((await svc.NhapThanhPhamAsync(ReqTp("LOTP1", 20))).ThanhCong);
+            Assert.True((await svc.NhapThanhPhamAsync(ReqTp("LOTP1", 12))).ThanhCong); // cùng lô -> cộng dồn
+        }
+
+        using (var db = MoDb(CoSoA))
+        {
+            var ton = await new KhoNoiBoService(db).LayTonAsync();
+            Assert.Equal(32, ton.Single(t => t.MaLo == "LOTP1").SoLuongTon);
+
+            var gd = await db.KhoGiaoDichs.ToListAsync();
+            Assert.All(gd, g => Assert.Equal(LoaiGiaoDichKho.NhapThanhPham, g.Loai));
+            Assert.All(gd, g => Assert.Equal(HsdTp, g.HanSuDung));   // HSD lấy theo lô
+        }
+    }
+
+    [Fact]
+    public async Task Khong_Nhap_Thanh_Pham_Neu_La_Nguyen_Lieu()
+    {
+        Seed(CoSoA, LoaiSanPham.NguyenLieu);   // BOT_MI là nguyên liệu
+        using var db = MoDb(CoSoA);
+        var kq = await new KhoNoiBoService(db).NhapThanhPhamAsync(Req("LO1", 10));
+        Assert.False(kq.ThanhCong);
+        Assert.Equal(0, await db.KhoGiaoDichs.CountAsync());
+    }
+
+    [Fact]
+    public async Task Khong_Nhap_Thanh_Pham_Neu_Lo_Khong_Thuoc_San_Pham()
+    {
+        SeedThanhPhamCoLo(CoSoA);
+        using var db = MoDb(CoSoA);
+        var kq = await new KhoNoiBoService(db).NhapThanhPhamAsync(ReqTp("LO_KHONG_CO", 5));
+        Assert.False(kq.ThanhCong);
+        Assert.Equal(0, await db.KhoGiaoDichs.CountAsync());
+    }
+
+    [Fact]
+    public async Task Khong_Nhap_Thanh_Pham_Neu_Lo_Khong_Chua_Kho()
+    {
+        SeedThanhPhamCoLo(CoSoA);
+        using (var db = MoDb(CoSoA))
+        {
+            db.Warehouses.Add(new Warehouse { MaKho = "KHO02", TenKho = "Kho 2", DiaChi = "HN" });
+            await db.SaveChangesAsync();
+        }
+
+        using var db2 = MoDb(CoSoA);
+        var kq = await new KhoNoiBoService(db2).NhapThanhPhamAsync(ReqTp("LOTP1", 5, kho: "KHO02"));
+        Assert.False(kq.ThanhCong);          // lô LOTP1 chỉ ở KHO01
+        Assert.Equal(0, await db2.KhoGiaoDichs.CountAsync());
+    }
+
     private static DieuChinhTonRequest DcReq(string lo, decimal thucTe, string? lyDo = null) => new()
     {
         MaSanPham = "BOT_MI", MaKho = "KHO01", MaLo = lo, SoLuongThucTe = thucTe, LyDo = lyDo

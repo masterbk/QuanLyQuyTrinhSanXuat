@@ -57,6 +57,54 @@ public sealed class KhoNoiBoService : IKhoNoiBoService
             $"Đã nhập {req.SoLuong:0.###} {sp.DonViTinh} \"{sp.TenSanPham}\" (lô {req.MaLo}) vào kho.");
     }
 
+    public async Task<KetQuaThaoTac> NhapThanhPhamAsync(NhapKhoRequest req, CancellationToken ct = default)
+    {
+        req.MaSanPham = req.MaSanPham?.Trim() ?? "";
+        req.MaKho = req.MaKho?.Trim() ?? "";
+        req.MaLo = req.MaLo?.Trim() ?? "";
+
+        if (string.IsNullOrWhiteSpace(req.MaSanPham)) return KetQuaThaoTac.Loi("Vui lòng chọn thành phẩm.");
+        if (string.IsNullOrWhiteSpace(req.MaKho)) return KetQuaThaoTac.Loi("Vui lòng chọn kho.");
+        if (string.IsNullOrWhiteSpace(req.MaLo)) return KetQuaThaoTac.Loi("Vui lòng chọn lô.");
+        if (req.SoLuong <= 0) return KetQuaThaoTac.Loi("Số lượng nhập phải lớn hơn 0.");
+
+        var sp = await _db.Products.FirstOrDefaultAsync(p => p.MaSanPham == req.MaSanPham, ct);
+        if (sp is null) return KetQuaThaoTac.Loi($"Không tìm thấy sản phẩm \"{req.MaSanPham}\".");
+        if (sp.LoaiSanPham != LoaiSanPham.ThanhPham)
+            return KetQuaThaoTac.Loi($"\"{sp.TenSanPham}\" không phải thành phẩm. Nguyên liệu nhập ở tab bên cạnh.");
+
+        if (!await _db.Warehouses.AnyAsync(k => k.MaKho == req.MaKho, ct))
+            return KetQuaThaoTac.Loi($"Không tìm thấy kho \"{req.MaKho}\".");
+
+        // Lô phải là một Lô (Batch) có thật của đúng thành phẩm này: đảm bảo có bản ghi lô để truy xuất/đồng bộ
+        // HanoiCheck, và tồn luôn gắn vào một lô hợp lệ (tránh gõ sai mã lô). HSD lấy theo lô nếu không truyền.
+        var lo = await _db.Batches.Include(b => b.DanhSachKho)
+            .FirstOrDefaultAsync(b => b.MaLo == req.MaLo && b.MaSanPham == req.MaSanPham, ct);
+        if (lo is null)
+            return KetQuaThaoTac.Loi(
+                $"Lô \"{req.MaLo}\" không thuộc thành phẩm \"{sp.TenSanPham}\". Tạo lô ở màn Lô sản xuất trước.");
+        if (lo.DanhSachKho.Count > 0 && lo.DanhSachKho.All(w => w.MaKho != req.MaKho))
+            return KetQuaThaoTac.Loi($"Lô \"{req.MaLo}\" không chứa kho đã chọn. Chọn đúng kho của lô.");
+
+        _db.KhoGiaoDichs.Add(new KhoGiaoDich
+        {
+            MaSanPham = req.MaSanPham,
+            MaKho = req.MaKho,
+            MaLo = req.MaLo,
+            SoLuong = req.SoLuong,                 // nhập: dương
+            HanSuDung = req.HanSuDung ?? lo.HanSuDung,
+            Loai = LoaiGiaoDichKho.NhapThanhPham,
+            ChungTu = "NK-" + GioVietNam.Nay.ToString("yyMMdd-HHmmss"),
+            MaNccDauVao = string.IsNullOrWhiteSpace(req.MaNccDauVao) ? null : req.MaNccDauVao.Trim(),
+            GhiChu = req.GhiChu?.Trim(),
+            ThoiGianUtc = DateTime.UtcNow
+        });
+        await _db.SaveChangesAsync(ct);
+
+        return KetQuaThaoTac.Ok(
+            $"Đã nhập {req.SoLuong:0.###} {sp.DonViTinh} \"{sp.TenSanPham}\" (lô {req.MaLo}) vào kho.");
+    }
+
     public async Task<KetQuaThaoTac> NhapNguyenLieuTaoLoAsync(IReadOnlyList<DongNhapNguyenLieu> dong, string maKho,
         string? maNccDauVao, DateOnly ngayNhap, DateOnly? hanDung, CancellationToken ct = default)
     {
